@@ -19,6 +19,10 @@ export interface Settings {
   mappings: string;
   /** One pattern per line: "example.com", "*.example.com", "github.com/*\/edit*". */
   excludedSites: string;
+  /** Vim keys in rich text editors (contenteditable), not just inputs and textareas. */
+  richText: boolean;
+  /** Sites, in the excludedSites format, where rich text editors are left alone. */
+  richTextExcludedSites: string;
 }
 
 export const DEFAULT_MAPPINGS = `" Vimotion mappings, in vimrc syntax.
@@ -38,6 +42,9 @@ export const DEFAULTS: Settings = {
   showBadge: true,
   mappings: DEFAULT_MAPPINGS,
   excludedSites: '',
+  richText: true,
+  // Docs draws its own text; its contenteditable is a hidden keyboard target.
+  richTextExcludedSites: 'docs.google.com',
 };
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
@@ -69,6 +76,8 @@ export function normalize(raw: unknown): Settings {
     showBadge: bool(r.showBadge, DEFAULTS.showBadge),
     mappings: str(r.mappings, DEFAULTS.mappings),
     excludedSites: str(r.excludedSites, DEFAULTS.excludedSites),
+    richText: bool(r.richText, DEFAULTS.richText),
+    richTextExcludedSites: str(r.richTextExcludedSites, DEFAULTS.richTextExcludedSites),
   };
 }
 

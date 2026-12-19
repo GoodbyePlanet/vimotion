@@ -2,7 +2,7 @@
   "name": "vimotion",
   "version": "0.1.0",
   "private": true,
-  "description": "Vim editing for input and textarea fields (Chrome + Firefox)",
+  "description": "Vim editing for inputs, textareas and rich text editors (Chrome + Firefox)",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
@@ -18,10 +18,21 @@
     "package:chrome": "mkdir -p artifacts && cd dist/chrome && zip -qr ../../artifacts/vimotion-chrome.zip ."
   },
   "devDependencies": {
+    "@lexical/history": "^0.54.0",
+    "@lexical/rich-text": "^0.54.0",
+    "@lexical/utils": "^0.54.0",
     "@types/chrome": "^0.3.10",
     "esbuild": "^0.28.2",
     "jsdom": "^29.1.1",
+    "lexical": "^0.54.0",
     "playwright-core": "^1.66.1",
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-schema-basic": "^1.2.5",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.44.4",
     "typescript": "^7.1.2",
     "vitest": "^4.1.12",
     "web-ext": "^10.10.0"

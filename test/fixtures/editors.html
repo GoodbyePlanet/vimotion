@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vimotion editors playground</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; }
+      h2 { font-size: 15px; margin: 18px 0 6px; }
+      .editor, .ProseMirror { border: 1px solid #aaa; padding: 6px; min-height: 80px; font: 14px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+      .editor p, .ProseMirror p { margin: 0 0 4px; }
+    </style>
+  </head>
+  <body>
+    <h1>Rich text editors</h1>
+    <p>Built by <code>npm run e2e</code> from <code>test/fixtures/editors.ts</code>; open it from the e2e server to try by hand.</p>
+    <button id="away" type="button">Something else to focus</button>
+    <h2>Lexical</h2>
+    <div id="lexical" class="editor" contenteditable="true"></div>
+    <h2>ProseMirror</h2>
+    <div id="prosemirror"></div>
+    <script src="editors.js"></script>
+  </body>
+</html>
