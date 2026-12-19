@@ -1,0 +1,15 @@
+/* Vimotion: Normal-mode block cursor and yank flash, drawn with the native selection. */
+[data-vimotion-cursor="block"] {
+  caret-color: transparent !important;
+}
+[data-vimotion-cursor="block"]::selection {
+  background: #e8a33d !important;
+  color: #111 !important;
+}
+[data-vimotion-cursor="flash"] {
+  caret-color: transparent !important;
+}
+[data-vimotion-cursor="flash"]::selection {
+  background: #f4d35e !important;
+  color: #111 !important;
+}

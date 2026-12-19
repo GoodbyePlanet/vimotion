@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vimotion settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icons/icon48.png" alt="" width="32" height="32" />
+        <div>
+          <h1>Vimotion</h1>
+          <p class="sub">Vim editing in text inputs and textareas.</p>
+        </div>
+        <span id="status" class="status" aria-live="polite"></span>
+      </header>
+
+      <section>
+        <h2>General</h2>
+        <label class="row">
+          <span><b>Enabled</b><small>Turn Vimotion on everywhere. Shortcut: Alt+Shift+V.</small></span>
+          <input type="checkbox" data-key="enabled" />
+        </label>
+        <label class="row">
+          <span><b>Start mode</b><small>The mode a field is in when it gets focus.</small></span>
+          <select data-key="startMode">
+            <option value="insert">Insert</option>
+            <option value="normal">Normal</option>
+          </select>
+        </label>
+        <label class="row">
+          <span><b>Mode badge</b><small>Show the mode and pending keys next to the field.</small></span>
+          <input type="checkbox" data-key="showBadge" />
+        </label>
+      </section>
+
+      <section>
+        <h2>Editing</h2>
+        <label class="row">
+          <span><b>Auto-close brackets</b><small>Typing ( [ { " ' ` in Insert mode adds the closing one.</small></span>
+          <input type="checkbox" data-key="autoCloseBrackets" />
+        </label>
+        <label class="row">
+          <span><b>Tab width</b><small>Spaces per indent for &gt;&gt; and &lt;&lt;.</small></span>
+          <input type="number" min="1" max="16" data-key="tabWidth" />
+        </label>
+        <label class="row">
+          <span><b>Clipboard sync</b><small>Yank and delete copy to the system clipboard; p pastes from it.</small></span>
+          <input type="checkbox" data-key="clipboardSync" />
+        </label>
+        <label class="row">
+          <span><b>Yank highlight</b><small>Flash the text you just yanked.</small></span>
+          <input type="checkbox" data-key="yankHighlight" />
+        </label>
+        <label class="row">
+          <span><b>Ctrl-d / Ctrl-u jump</b><small>Lines to move. 0 means half the visible rows.</small></span>
+          <input type="number" min="0" max="500" data-key="scrollJumpLines" />
+        </label>
+        <label class="row">
+          <span><b>Mapping timeout</b><small>Milliseconds to wait for the rest of a mapping such as jj.</small></span>
+          <input type="number" min="50" max="5000" step="50" data-key="timeoutlen" />
+        </label>
+      </section>
+
+      <section>
+        <h2>Key mappings</h2>
+        <p class="help">
+          Written like a vimrc. <code>inoremap jj &lt;Esc&gt;</code> makes <kbd>j</kbd><kbd>j</kbd> leave Insert mode.
+          Use <code>noremap</code> forms unless you want the right side mapped again.
+        </p>
+        <div class="add">
+          <select id="add-mode" aria-label="Mode">
+            <option value="inoremap">Insert</option>
+            <option value="nnoremap">Normal</option>
+            <option value="vnoremap">Visual</option>
+            <option value="onoremap">Operator-pending</option>
+            <option value="noremap">Normal + Visual + Op</option>
+          </select>
+          <input id="add-lhs" placeholder="keys, e.g. jj" aria-label="Keys" spellcheck="false" />
+          <span class="arrow">→</span>
+          <input id="add-rhs" placeholder="does, e.g. &lt;Esc&gt;" aria-label="Does" spellcheck="false" />
+          <button type="button" id="add-btn">Add</button>
+        </div>
+        <textarea id="mappings" data-key="mappings" rows="10" spellcheck="false" autocomplete="off"></textarea>
+        <div id="mapping-report" class="report"></div>
+        <details>
+          <summary>Key notation</summary>
+          <p class="help">
+            <code>&lt;Esc&gt;</code> <code>&lt;CR&gt;</code> <code>&lt;BS&gt;</code> <code>&lt;Tab&gt;</code>
+            <code>&lt;Space&gt;</code> <code>&lt;C-x&gt;</code> (Ctrl) <code>&lt;lt&gt;</code> (a literal &lt;)
+            <code>&lt;Nop&gt;</code> (do nothing). Lines starting with <code>"</code> are comments.
+          </p>
+        </details>
+      </section>
+
+      <section>
+        <h2>Excluded sites</h2>
+        <p class="help">
+          One per line. <code>docs.google.com</code>, <code>*.example.com</code> (includes example.com), or with a path:
+          <code>github.com/*/edit/*</code>. Lines starting with <code>#</code> are ignored.
+        </p>
+        <textarea data-key="excludedSites" rows="5" spellcheck="false" autocomplete="off"></textarea>
+      </section>
+
+      <footer>
+        <button type="button" id="reset">Reset all settings</button>
+      </footer>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

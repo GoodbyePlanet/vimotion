@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  --fg: #1d2125;
+  --muted: #5f6b76;
+  --line: #d9dee3;
+  --accent: #2f6f3e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6e9ec;
+    --muted: #9aa5af;
+    --line: #3a4148;
+    --accent: #6cbf7f;
+  }
+}
+body {
+  margin: 0;
+  padding: 12px 14px 14px;
+  width: 260px;
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--fg);
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.row strong {
+  word-break: break-all;
+}
+input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+button {
+  margin-top: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--accent);
+}
+[hidden] {
+  display: none !important;
+}

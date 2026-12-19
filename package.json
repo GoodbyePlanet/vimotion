@@ -1,0 +1,29 @@
+{
+  "name": "vimotion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vim editing for input and textarea fields (Chrome + Firefox)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "node build.mjs && node test/e2e/run.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "dev:firefox": "web-ext run -s dist/firefox",
+    "lint:firefox": "web-ext lint -s dist/firefox",
+    "package:firefox": "web-ext sign -s dist/firefox --channel=unlisted -a artifacts",
+    "package:chrome": "mkdir -p artifacts && cd dist/chrome && zip -qr ../../artifacts/vimotion-chrome.zip ."
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "jsdom": "^29.1.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12",
+    "web-ext": "^10.10.0"
+  }
+}

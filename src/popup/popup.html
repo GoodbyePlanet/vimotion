@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vimotion</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon32.png" alt="" width="20" height="20" />
+      <h1>Vimotion</h1>
+    </header>
+    <label class="row">
+      <span>Enabled</span>
+      <input type="checkbox" id="enabled" />
+    </label>
+    <label class="row" id="site-row" hidden>
+      <span>Disable on <strong id="host"></strong></span>
+      <input type="checkbox" id="site" />
+    </label>
+    <p class="hint" id="reload-hint" hidden>Changes apply when you next focus a field.</p>
+    <button type="button" id="options">Settings and mappings…</button>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,248 @@
+// End-to-end check in real Chromium with the built extension loaded.
+// Usage: npm run build && node test/e2e/run.mjs
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { mkdtemp, readdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const extPath = resolve('dist/chrome');
+
+async function findChromium() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const cache = join(homedir(), 'Library/Caches/ms-playwright');
+  const dirs = (await readdir(cache)).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
+  for (const d of dirs) {
+    const app = join(cache, d, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+    try {
+      await readFile(app).catch(() => null);
+      return app;
+    } catch {}
+  }
+  throw new Error('No Playwright Chromium found; set CHROMIUM_PATH');
+}
+
+const server = createServer(async (_req, res) => {
+  res.setHeader('content-type', 'text/html');
+  res.end(await readFile('test/fixtures/playground.html'));
+}).listen(0);
+const url = `http://localhost:${server.address().port}/`;
+
+const userDataDir = await mkdtemp(join(tmpdir(), 'vimotion-e2e-'));
+const context = await chromium.launchPersistentContext(userDataDir, {
+  executablePath: await findChromium(),
+  headless: true,
+  args: [`--disable-extensions-except=${extPath}`, `--load-extension=${extPath}`],
+  permissions: ['clipboard-read', 'clipboard-write'],
+});
+
+let failures = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL ${name}\n       ${e.message}`);
+  }
+}
+function eq(actual, expected, what = 'value') {
+  if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+const page = await context.newPage();
+await page.goto(url);
+await page.waitForTimeout(500); // let the content script load settings
+
+const sel = (id) => page.evaluate((id) => {
+  const el = document.getElementById(id);
+  return { value: el.value, start: el.selectionStart, end: el.selectionEnd, cursor: el.dataset.vimotionCursor ?? null };
+}, id);
+const keys = async (seq, delay = 0) => {
+  for (const k of seq) {
+    await page.keyboard.press(k);
+    if (delay) await page.waitForTimeout(delay);
+  }
+};
+const typeText = (s) => page.keyboard.type(s);
+
+await check('jj leaves insert mode without leaving j behind', async () => {
+  await page.fill('#text', '');
+  await page.focus('#text');
+  await typeText('abc');
+  await keys(['j', 'j']);
+  const s = await sel('text');
+  eq(s.value, 'abc');
+  eq(s.cursor, 'block', 'block cursor');
+  eq([s.start, s.end].join(','), '2,3', 'selection');
+});
+
+await check('a single j is kept after the timeout', async () => {
+  await keys(['A']);
+  await typeText('j');
+  await page.waitForTimeout(450);
+  await typeText('x');
+  eq((await sel('text')).value, 'abcjx');
+  await keys(['Escape']);
+});
+
+await check('normal-mode keys do not reach page shortcuts', async () => {
+  const before = await page.textContent('#shortcuts');
+  await keys(['0', 'j', 'k', 'l']);
+  eq(await page.textContent('#shortcuts'), before, 'shortcut count');
+});
+
+await check('dw, u, Ctrl-r', async () => {
+  await page.fill('#text', 'hello world foo');
+  await page.focus('#area');
+  await page.focus('#text');
+  await keys(['Escape', '0', 'd', 'w']);
+  eq((await sel('text')).value, 'world foo');
+  await keys(['u']);
+  eq((await sel('text')).value, 'hello world foo');
+  await keys(['Control+r']);
+  eq((await sel('text')).value, 'world foo');
+});
+
+await check('ciw then dot repeat', async () => {
+  await page.fill('#text', 'one two three');
+  await page.focus('#area');
+  await page.focus('#text');
+  await keys(['Escape', '0', 'c', 'i', 'w']);
+  await typeText('X');
+  await keys(['Escape', 'w', '.']);
+  eq((await sel('text')).value, 'X X three');
+});
+
+await check('textarea: text objects, visual line, paste', async () => {
+  await page.focus('#area');
+  await keys(['Escape', 'g', 'g', 'j', 'f', 'l', 'd', 'i', '(']);
+  eq((await sel('area')).value, 'first line\n  second () here\nthird "quoted" line');
+  await keys(['j', 'd', 'i', '"']);
+  eq((await sel('area')).value, 'first line\n  second () here\nthird "" line');
+  await keys(['g', 'g', 'V', 'y', 'G', 'p']);
+  eq((await sel('area')).value, 'first line\n  second () here\nthird "" line\nfirst line');
+});
+
+await check('search with / and n', async () => {
+  await page.evaluate(() => {
+    document.getElementById('area').value = 'aa bb aa bb aa';
+  });
+  await page.focus('#text');
+  await page.focus('#area');
+  await keys(['Escape', '0', '/', 'b', 'b', 'Enter']);
+  eq((await sel('area')).start, 3, 'first match');
+  await keys(['n']);
+  eq((await sel('area')).start, 9, 'second match');
+  await keys(['N']);
+  eq((await sel('area')).start, 3, 'back');
+});
+
+await check('visual mode shows the selection', async () => {
+  await keys(['0', 'v', 'e']);
+  const s = await sel('area');
+  eq([s.start, s.end].join(','), '0,2', 'selection');
+  await keys(['Escape']);
+});
+
+await check('controlled field keeps its state in sync', async () => {
+  await page.focus('#controlled');
+  await keys(['End']);
+  await typeText(' more');
+  await keys(['j', 'j', '0', 'd', 'w']);
+  const state = await page.evaluate(() => window.__state.value);
+  eq(state, 'text more', 'state');
+  eq((await sel('controlled')).value, 'text more');
+});
+
+await check('email input works', async () => {
+  await page.focus('#email');
+  await keys(['Escape', '0', 'd', 't', '@']);
+  eq((await sel('email')).value, '@example.com');
+  await page.focus('#text');
+  eq(await page.evaluate(() => document.getElementById('email').type), 'email', 'type restored');
+});
+
+await check('password and search inputs work', async () => {
+  await page.focus('#password');
+  await keys(['Escape', '0', 'd', 'w']);
+  eq((await sel('password')).value, 'value');
+  await page.focus('#search');
+  await keys(['Escape', '$', 'x']);
+  eq((await sel('search')).value, 'search ter');
+});
+
+await check('yank goes to the system clipboard', async () => {
+  await page.fill('#text', 'copy me');
+  await page.focus('#area');
+  await page.focus('#text');
+  await keys(['Escape', '0', 'y', 'i', 'w']);
+  await page.waitForTimeout(100);
+  eq(await page.evaluate(() => navigator.clipboard.readText()), 'copy', 'clipboard');
+});
+
+await check('Cmd/Ctrl+V in normal mode pastes after the cursor', async () => {
+  await page.fill('#text', 'ab');
+  await page.focus('#area');
+  await page.focus('#text');
+  await page.evaluate(() => navigator.clipboard.writeText('XY'));
+  await keys(['Escape', '0', 'ControlOrMeta+v']);
+  eq((await sel('text')).value, 'aXYb');
+});
+
+await check('shadow DOM input works', async () => {
+  await page.locator('#shadow-host input').focus();
+  await keys(['Escape', '0', 'd', 'w']);
+  const v = await page.evaluate(() => document.getElementById('shadow-host').shadowRoot.querySelector('input').value);
+  eq(v, 'text');
+});
+
+await check('iframe textarea works', async () => {
+  const frame = page.frameLocator('#frame');
+  await frame.locator('#inner').focus();
+  await keys(['Escape', '0', 'd', 'w']);
+  eq(await frame.locator('#inner').inputValue(), 'iframe');
+});
+
+await check('Enter in normal mode reaches the page', async () => {
+  await page.evaluate(() => {
+    window.__enter = 0;
+    document.getElementById('text').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') window.__enter++;
+    });
+  });
+  await page.focus('#text');
+  await keys(['Escape', 'Enter']);
+  eq(await page.evaluate(() => window.__enter), 1, 'enter events');
+});
+
+await check('settings changes apply live (custom mapping jk)', async () => {
+  const [worker] = context.serviceWorkers().length ? context.serviceWorkers() : [await context.waitForEvent('serviceworker')];
+  await worker.evaluate(() => chrome.storage.sync.set({ mappings: 'inoremap jk <Esc>\n' }));
+  await page.waitForTimeout(200);
+  await page.fill('#text', '');
+  await page.focus('#area');
+  await page.focus('#text');
+  await typeText('hijk');
+  const s = await sel('text');
+  eq(s.value, 'hi');
+  eq(s.cursor, 'block', 'normal mode');
+  await worker.evaluate(() => chrome.storage.sync.clear());
+});
+
+await check('site exclusion turns it off', async () => {
+  const [worker] = context.serviceWorkers();
+  await worker.evaluate(() => chrome.storage.sync.set({ excludedSites: 'localhost' }));
+  await page.waitForTimeout(200);
+  await page.fill('#text', '');
+  await page.focus('#text');
+  await typeText('jj');
+  eq((await sel('text')).value, 'jj');
+  await worker.evaluate(() => chrome.storage.sync.clear());
+});
+
+await context.close();
+server.close();
+console.log(failures ? `\n${failures} e2e check(s) failed` : '\nall e2e checks passed');
+process.exit(failures ? 1 : 0);
