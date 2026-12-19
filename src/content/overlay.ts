@@ -1,5 +1,4 @@
 import type { Mode } from '../engine/vim';
-import type { Field } from './field';
 
 const LABELS: Record<Mode, string> = {
   normal: 'NORMAL',
@@ -48,7 +47,7 @@ export class Overlay {
   private modeEl: HTMLElement;
   private pendingEl: HTMLElement;
   private msgEl: HTMLElement;
-  private target: Field | null = null;
+  private target: HTMLElement | null = null;
   private messageTimer = 0;
   private frame = 0;
 
@@ -72,7 +71,7 @@ export class Overlay {
     doc.defaultView?.addEventListener('resize', reposition);
   }
 
-  attach(el: Field): void {
+  attach(el: HTMLElement): void {
     this.target = el;
     // A modal <dialog> sits in the top layer; put the badge inside it to stay visible.
     const parent = el.closest('dialog[open]') ?? this.doc.documentElement;

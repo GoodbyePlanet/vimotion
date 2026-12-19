@@ -4,8 +4,7 @@ import { type KeyDecision, KeyPipeline } from '../engine/pipeline';
 import type { Registers } from '../engine/registers';
 import { Vim } from '../engine/vim';
 import type { Settings } from '../settings/schema';
-import { scrollIntoView } from './caret';
-import { type Field, lineHeightOf, readSelection, writeValue } from './field';
+import type { FieldAdapter, SelectionDirection } from './adapter';
 import type { Overlay } from './overlay';
 
 const FLASH_MS = 180;
@@ -28,14 +27,17 @@ export class Controller {
   private seenVersion = -1;
   private timer = 0;
   private flashTimer = 0;
+  private settleTimer = 0;
+  /** Field text at the last settle round, to stop when an editor makes no progress. */
+  private settleSeen: string | null = null;
+  private active = false;
   /** What we last wrote to the field; anything else came from outside. */
   private lastRender: { text: string; start: number; end: number } | null = null;
-  private restoreType: string | null = null;
   /** Engine state right after the last sync, to tell whether keys changed anything. */
-  private synced = { text: '', cursor: -1 };
+  private synced: { text: string; cursor: number; mode: string } = { text: '', cursor: -1, mode: '' };
 
   constructor(
-    readonly el: Field,
+    readonly field: FieldAdapter,
     private config: Config,
     private overlay: Overlay,
     registers: Registers,
@@ -43,7 +45,7 @@ export class Controller {
   ) {
     this.vim = new Vim(
       {
-        multiline: el.tagName === 'TEXTAREA',
+        multiline: field.multiline,
         tabWidth: config.settings.tabWidth,
         autoCloseBrackets: config.settings.autoCloseBrackets,
         scrollLines: () => this.scrollLines(),
@@ -63,6 +65,10 @@ export class Controller {
     });
   }
 
+  get el(): HTMLElement {
+    return this.field.el;
+  }
+
   private refreshConfig(): void {
     if (this.seenVersion === this.config.version) return;
     this.seenVersion = this.config.version;
@@ -76,16 +82,12 @@ export class Controller {
   /** The field got focus. */
   activate(): void {
     this.refreshConfig();
-    // Email inputs have no selection API; edit them as text while focused.
-    if (this.el instanceof HTMLInputElement && this.el.type === 'email') {
-      this.restoreType = 'email';
-      this.el.type = 'text';
-    }
+    this.active = true;
+    this.field.activate();
     this.overlay.attach(this.el);
     this.pipeline.reset();
     this.lastRender = null;
-    const sel = readSelection(this.el);
-    this.vim.sync(this.el.value, sel.start);
+    this.vim.sync(this.field.text(), this.field.selection().start);
     this.vim.setMode(this.config.settings.startMode);
     // Keep whatever selection focusing made (select-all on Tab) in Insert mode.
     this.render({ selection: this.vim.mode !== 'insert' });
@@ -93,23 +95,22 @@ export class Controller {
 
   /** The field lost focus. Closes the insert session so it becomes one undo step. */
   deactivate(): void {
+    this.active = false;
     clearTimeout(this.timer);
     clearTimeout(this.flashTimer);
+    clearTimeout(this.settleTimer);
     this.pipeline.reset();
     if (this.vim.mode !== 'normal') {
-      this.vim.sync(this.el.value, readSelection(this.el).start);
+      this.vim.sync(this.field.text(), this.field.selection().start);
       this.vim.setMode('normal');
     }
-    delete this.el.dataset.vimotionCursor;
-    if (this.restoreType) {
-      (this.el as HTMLInputElement).type = this.restoreType;
-      this.restoreType = null;
-    }
+    this.field.deactivate();
     this.overlay.detach();
   }
 
   handleKey(key: Key): KeyDecision {
     this.refreshConfig();
+    if (this.settleTimer) this.settle(true);
     const before = this.vim.mode;
     const decision = this.pipeline.handleKey(key);
     this.render();
@@ -119,19 +120,18 @@ export class Controller {
 
   /** Bring the engine up to date with the field before running keys. */
   private sync(): void {
-    const el = this.el;
-    const text = el.value;
-    const sel = readSelection(el);
+    const text = this.field.text();
+    const sel = this.field.selection();
     const r = this.lastRender;
     const vim = this.vim;
     if (r && r.text === text && r.start === sel.start && r.end === sel.end) {
-      this.synced = { text: vim.text, cursor: vim.cursor };
+      this.synced = { text: vim.text, cursor: vim.cursor, mode: vim.mode };
       return;
     }
 
     if (vim.mode === 'insert') {
       vim.sync(text, sel.backward ? sel.start : sel.end);
-      this.synced = { text: vim.text, cursor: vim.cursor };
+      this.synced = { text: vim.text, cursor: vim.cursor, mode: vim.mode };
       return;
     }
     // Text or selection changed outside the engine: a click, a mouse selection, the page.
@@ -165,28 +165,37 @@ export class Controller {
   private scrollLines(): number {
     const jump = this.config.settings.scrollJumpLines;
     if (jump > 0) return jump;
-    const rows = Math.floor(this.el.clientHeight / lineHeightOf(this.el));
+    const rows = Math.floor(this.el.clientHeight / this.field.lineHeight());
     return Math.max(1, Math.floor(rows / 2));
   }
 
   /** Write the engine's state to the field and the badge. */
   render(opts: { selection?: boolean } = {}): void {
-    const el = this.el;
+    const field = this.field;
     const vim = this.vim;
-    if (el.value !== vim.text) writeValue(el, vim.text);
+    const wrote = field.text() !== vim.text;
+    if (wrote) field.write(vim.text);
+    if (wrote && field.deferred && field.text() !== vim.text) {
+      // The editor applies the edit from its own model a little later. Place
+      // the selection once it has; until then, offsets would point at old text.
+      this.scheduleSettle();
+      this.overlay.update(vim.mode, this.pipeline.pendingDisplay(), this.config.settings.showBadge);
+      return;
+    }
 
     const effects = vim.takeEffects();
     const len = vim.text.length;
     let start = vim.cursor;
     let end = vim.cursor;
-    let dir: 'forward' | 'backward' | 'none' = 'none';
-    let cursor: string | undefined;
+    let dir: SelectionDirection = 'none';
+    let block = false;
 
     let touchSelection = opts.selection !== false;
     switch (vim.mode) {
       case 'insert':
-        // Leave the browser's own selection alone unless the engine moved the cursor.
-        if (vim.text === this.synced.text && vim.cursor === this.synced.cursor && el.value === vim.text) {
+        // Leave the browser's own selection alone unless the engine moved the
+        // cursor or just entered Insert mode (the block cursor must collapse).
+        if (!wrote && this.synced.mode === 'insert' && vim.text === this.synced.text && vim.cursor === this.synced.cursor) {
           touchSelection = false;
         }
         break;
@@ -202,20 +211,17 @@ export class Controller {
         const c = vim.cursor;
         if (c < len && vim.text[c] !== '\n') {
           end = c + 1;
-          cursor = 'block';
+          block = true;
         }
       }
     }
 
-    if (touchSelection && (el.selectionStart !== start || el.selectionEnd !== end)) {
-      el.setSelectionRange(start, end, dir);
-    }
-    if (cursor) el.dataset.vimotionCursor = cursor;
-    else delete el.dataset.vimotionCursor;
+    if (touchSelection) field.select(start, end, dir);
+    field.setCursorStyle(block ? 'block' : null);
 
-    const lh = lineHeightOf(el);
-    if (effects.scroll) el.scrollTop += effects.scroll * lh;
-    if (vim.mode !== 'insert') scrollIntoView(el, vim.cursor, lh);
+    const lh = field.lineHeight();
+    if (effects.scroll) this.el.scrollTop += effects.scroll * lh;
+    if (vim.mode !== 'insert') field.scrollToPos(vim.cursor);
 
     if (effects.yank && this.config.settings.yankHighlight && vim.mode === 'normal' && effects.yank.end > effects.yank.start) {
       this.flash(effects.yank.start, effects.yank.end);
@@ -225,24 +231,57 @@ export class Controller {
 
     if (effects.message) this.overlay.message(effects.message);
     this.overlay.update(vim.mode, this.pipeline.pendingDisplay(), this.config.settings.showBadge);
+
+    // A rich text editor may normalise our edit or move the selection while
+    // re-rendering. Look again once it is done.
+    if (wrote && field.deferred) this.scheduleSettle();
+  }
+
+  private scheduleSettle(): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => this.settle(), 0);
+  }
+
+  /**
+   * A deferred editor has had time to apply our last edit. Continue the edit
+   * while it makes progress; if it refuses the rest, its text wins. Then put
+   * our selection back. `final` (a key is waiting) settles without waiting.
+   */
+  private settle(final = false): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = 0;
+    if (!this.active) return;
+    const field = this.field;
+    let text = field.text();
+    if (text !== this.vim.text && text !== this.settleSeen) {
+      this.settleSeen = text;
+      field.write(this.vim.text);
+      text = field.text();
+      if (text !== this.vim.text && !final) {
+        this.scheduleSettle();
+        return;
+      }
+    }
+    this.settleSeen = null;
+    if (text !== this.vim.text) this.vim.sync(text, this.vim.cursor);
+    this.render();
   }
 
   private remember(): void {
-    const sel = readSelection(this.el);
-    this.lastRender = { text: this.el.value, start: sel.start, end: sel.end };
+    const sel = this.field.selection();
+    this.lastRender = { text: this.field.text(), start: sel.start, end: sel.end };
   }
 
   /** Briefly select the yanked text, then put the block cursor back. */
   private flash(start: number, end: number): void {
-    const el = this.el;
     clearTimeout(this.flashTimer);
-    el.setSelectionRange(start, end);
-    el.dataset.vimotionCursor = 'flash';
+    this.field.select(start, end, 'forward');
+    this.field.setCursorStyle('flash');
     this.remember();
     const flashed = this.lastRender;
     this.flashTimer = window.setTimeout(() => {
       // Only restore if nothing happened in the meantime.
-      if (this.lastRender === flashed && this.el.ownerDocument.activeElement !== null) this.render();
+      if (this.lastRender === flashed && this.active) this.render();
     }, FLASH_MS);
   }
 }

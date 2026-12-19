@@ -1,6 +1,6 @@
 # Vimotion
 
-Vim editing in `<input>` and `<textarea>` fields, for Chrome and Firefox. Built for personal use: no store listing is needed.
+Vim editing in `<input>` and `<textarea>` fields and in rich text editors (`contenteditable`), for Chrome and Firefox. Built for personal use: no store listing is needed.
 
 ## Install
 
@@ -53,6 +53,7 @@ In Insert mode, the first `j` of `jj` appears straight away, so typing never lag
 | Undo | `u`, `Ctrl-r`, one undo history per field; an Insert-mode session is one step |
 | Insert mode | `Ctrl-w`, `Ctrl-u`, `Ctrl-h`, optional bracket/quote auto-close |
 | Fields | `textarea`, `input` of type text, search, url, tel, email, password; inside shadow DOM and iframes |
+| Rich text | `contenteditable` editors. Tested with plain `contenteditable`, Lexical and ProseMirror (so Tiptap). Not yet tested: Slate, Quill, Draft.js, Gmail, Slack, Notion |
 
 Behaviour that passes through to the page on purpose:
 - **Esc in Normal mode** with nothing pending goes to the page, so it can close a dialog.
@@ -60,11 +61,13 @@ Behaviour that passes through to the page on purpose:
 - **Tab** always moves focus.
 - **Cmd shortcuts** (copy, paste, select all) keep working. A paste in Normal mode goes after the cursor.
 
-Not supported: `contenteditable` editors such as Gmail's message body, Slack, Notion and Google Docs. Also missing: macros, marks, `:` commands, and regex search (search is literal).
+In rich text editors, each block (paragraph, list item, heading) is one line, and `<br>` starts a new one. Edits go through the editor itself, as typing would: Vimotion fires the same `beforeinput` events and editing commands, so the editor's own state and undo history stay correct. A new line, from `o` or a linewise `p`, is a new paragraph. Formatting is not kept when an operator changes formatted text (`dw` over bold text), and images, mentions and other non-editable parts count as one character.
+
+Not supported: Google Docs, which draws its own text and is excluded from rich text by default. Also missing: macros, marks, `:` commands, and regex search (search is literal).
 
 ## Settings
 
-Enabled (toggle with **Alt+Shift+V**), start mode, mode badge, bracket auto-close, tab width, clipboard sync, yank highlight, Ctrl-d/u jump size, mapping timeout, key mappings, and excluded sites. Exclusion patterns look like `docs.google.com`, `*.example.com` or `github.com/*/edit/*`. Settings are stored in `storage.sync`, so they follow you across Chrome (or Firefox) profiles you're signed into. The toolbar popup can turn Vimotion off for the current site.
+Enabled (toggle with **Alt+Shift+V**), start mode, mode badge, bracket auto-close, tab width, clipboard sync, yank highlight, Ctrl-d/u jump size, mapping timeout, key mappings, excluded sites, and rich text editors (on or off, plus sites where they are left alone). Exclusion patterns look like `docs.google.com`, `*.example.com` or `github.com/*/edit/*`. Settings are stored in `storage.sync`, so they follow you across Chrome (or Firefox) profiles you're signed into. The toolbar popup can turn Vimotion off for the current site, or only its rich text support.
 
 ## Development
 
@@ -76,9 +79,9 @@ npm run watch        # rebuild TypeScript on change
 npm run lint:firefox # Mozilla's add-on linter
 ```
 
-`npm run e2e` uses Playwright's Chromium from `~/Library/Caches/ms-playwright`. Set `CHROMIUM_PATH` to use another build. Branded Google Chrome no longer accepts `--load-extension`. `test/fixtures/playground.html` has every supported field type to try by hand.
+`npm run e2e` uses Playwright's Chromium from `~/Library/Caches/ms-playwright`. Set `CHROMIUM_PATH` to use another build. Branded Google Chrome no longer accepts `--load-extension`. `test/fixtures/playground.html` has every supported field type to try by hand, including a plain `contenteditable`. The e2e run also bundles `test/fixtures/editors.ts` into `editors.html`, with real Lexical and ProseMirror editors, and checks each editor's own model after Vim edits.
 
 Layout:
 - `src/engine/` is the Vim engine. It has no DOM code: text, motions, text objects, operators, registers, undo, search, mappings, and the key pipeline.
-- `src/content/` connects the engine to page fields.
+- `src/content/` connects the engine to page fields. `adapter.ts` is the field interface; `richtext.ts` maps a `contenteditable` element to the engine's text and back.
 - `src/settings/`, `src/options/`, `src/popup/` and `src/background.ts` handle settings and the browser UI.

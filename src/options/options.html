@@ -12,7 +12,7 @@
         <img src="icons/icon48.png" alt="" width="32" height="32" />
         <div>
           <h1>Vimotion</h1>
-          <p class="sub">Vim editing in text inputs and textareas.</p>
+          <p class="sub">Vim editing in text inputs, textareas and rich text editors.</p>
         </div>
         <span id="status" class="status" aria-live="polite"></span>
       </header>
@@ -62,6 +62,22 @@
           <span><b>Mapping timeout</b><small>Milliseconds to wait for the rest of a mapping such as jj.</small></span>
           <input type="number" min="50" max="5000" step="50" data-key="timeoutlen" />
         </label>
+      </section>
+
+      <section>
+        <h2>Rich text editors</h2>
+        <label class="row">
+          <span
+            ><b>Rich text editors</b
+            ><small>Vim keys in contenteditable editors (Gmail, Slack, Notion, ChatGPT, Lexical, ProseMirror...), not only in inputs and textareas. Formatting is not kept when an operator changes formatted text.</small></span
+          >
+          <input type="checkbox" data-key="richText" />
+        </label>
+        <p class="help">
+          Sites where rich text editors are left alone, in the same format as excluded sites below. Inputs and textareas
+          there still get Vim keys. Google Docs is listed by default: it has no editable text to work on.
+        </p>
+        <textarea data-key="richTextExcludedSites" rows="3" spellcheck="false" autocomplete="off"></textarea>
       </section>
 
       <section>

@@ -1,3 +1,4 @@
+import type { Settings } from '../settings/schema';
 import { ext, loadSettings, saveSettings } from '../settings/storage';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,13 +23,21 @@ async function main(): Promise<void> {
 
   $('site-row').hidden = false;
   $('host').textContent = host;
-  const site = $<HTMLInputElement>('site');
-  const lines = () => s.excludedSites.split('\n').map((l) => l.trim());
-  site.checked = lines().includes(host);
-  site.addEventListener('change', () => {
+  siteToggle($<HTMLInputElement>('site'), s, 'excludedSites', host);
+  if (s.richText) {
+    $('rich-row').hidden = false;
+    siteToggle($<HTMLInputElement>('rich-site'), s, 'richTextExcludedSites', host);
+  }
+}
+
+/** A checkbox that adds `host` to, or removes it from, a list of site patterns. */
+function siteToggle(box: HTMLInputElement, s: Settings, key: 'excludedSites' | 'richTextExcludedSites', host: string): void {
+  const lines = () => s[key].split('\n').map((l) => l.trim());
+  box.checked = lines().includes(host);
+  box.addEventListener('change', () => {
     const rest = lines().filter((l) => l !== '' && l !== host);
-    s.excludedSites = (site.checked ? [...rest, host] : rest).join('\n');
-    void saveSettings({ excludedSites: s.excludedSites });
+    s[key] = (box.checked ? [...rest, host] : rest).join('\n');
+    void saveSettings({ [key]: s[key] });
     $('reload-hint').hidden = false;
   });
 }

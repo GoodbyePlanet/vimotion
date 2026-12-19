@@ -3,17 +3,21 @@ import { parseMappings } from '../engine/mappings';
 import { Registers } from '../engine/registers';
 import { DEFAULTS, isExcluded, type Settings } from '../settings/schema';
 import { loadSettings, onSettingsChanged } from '../settings/storage';
+import { type FieldAdapter, TextFieldAdapter } from './adapter';
 import { clipboardBridge, refreshClipboard } from './clipboard';
 import { type Config, Controller } from './controller';
-import { deepActiveElement, eventTarget, type Field, isEditableField } from './field';
+import { deepActiveElement, eventTarget, isEditableField } from './field';
 import { Overlay } from './overlay';
+import { ContentEditableAdapter, editingHost } from './richtext';
 
 const config: Config = { settings: DEFAULTS, mappings: [], version: 0 };
 const registers = new Registers(clipboardBridge, DEFAULTS.clipboardSync);
-const controllers = new WeakMap<Field, Controller>();
+const controllers = new WeakMap<HTMLElement, Controller>();
 let overlay: Overlay | null = null;
 let current: Controller | null = null;
 let active = false;
+/** Rich text editors (contenteditable) get Vim keys on this page. */
+let richText = false;
 /** Keys whose keydown we swallowed; swallow their keyup too. */
 const swallowedKeyUps = new Set<string>();
 
@@ -24,15 +28,28 @@ function applySettings(s: Settings): void {
   registers.clipboardSync = s.clipboardSync;
   const wasActive = active;
   active = s.enabled && !isExcluded(location, s.excludedSites);
+  richText = s.richText && !isExcluded(location, s.richTextExcludedSites);
   if (wasActive && !active) detach();
-  if (!wasActive && active) attachTo(deepActiveElement());
+  if (current && current.field instanceof ContentEditableAdapter && !richText) detach();
+  if (active && !current) attachTo(deepActiveElement());
 }
 
-function controllerFor(el: Field): Controller {
+/** The element Vimotion should drive for this focus target, if any. */
+function fieldFor(target: unknown): HTMLElement | null {
+  if (isEditableField(target)) return target;
+  if (richText && target instanceof Element) return editingHost(target);
+  return null;
+}
+
+function adapterFor(el: HTMLElement): FieldAdapter {
+  return isEditableField(el) ? new TextFieldAdapter(el) : new ContentEditableAdapter(el);
+}
+
+function controllerFor(el: HTMLElement): Controller {
   let c = controllers.get(el);
   if (!c) {
     overlay ??= new Overlay(document);
-    c = new Controller(el, config, overlay, registers, (mode) => {
+    c = new Controller(adapterFor(el), config, overlay, registers, (mode) => {
       if (mode === 'normal' && config.settings.clipboardSync) void refreshClipboard();
     });
     controllers.set(el, c);
@@ -41,10 +58,12 @@ function controllerFor(el: Field): Controller {
 }
 
 function attachTo(target: unknown): void {
-  if (!active || !isEditableField(target)) return;
-  if (current?.el === target) return;
+  if (!active) return;
+  const el = fieldFor(target);
+  if (!el) return;
+  if (current?.el === el) return;
   detach();
-  current = controllerFor(target);
+  current = controllerFor(el);
   current.activate();
   if (config.settings.clipboardSync) void refreshClipboard();
 }
@@ -69,7 +88,7 @@ function onFocusOut(e: FocusEvent): void {
 
 function onKeyDown(e: KeyboardEvent): void {
   if (!active || !current || e.isComposing || e.keyCode === 229) return;
-  if (eventTarget(e) !== current.el) return;
+  if (!current.field.contains(eventTarget(e))) return;
   const key = keyFromEvent(e);
   if (!key) return;
   if (current.handleKey(key) === 'consumed') {
@@ -84,14 +103,14 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 function onPointerUp(e: Event): void {
-  if (current && eventTarget(e) === current.el) {
+  if (current?.field.contains(eventTarget(e))) {
     // Let the browser finish updating the selection first.
     setTimeout(() => current?.onPointer(), 0);
   }
 }
 
 function onPaste(e: ClipboardEvent): void {
-  if (!active || !current || eventTarget(e) !== current.el) return;
+  if (!active || !current || !current.field.contains(eventTarget(e))) return;
   if (current.paste(e.clipboardData?.getData('text/plain') ?? '')) {
     e.preventDefault();
     e.stopImmediatePropagation();

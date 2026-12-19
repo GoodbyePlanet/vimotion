@@ -13,3 +13,16 @@
   background: #f4d35e !important;
   color: #111 !important;
 }
+
+/* Rich text editors: styled from <html> so the editor's own element is never touched. */
+:root[data-vimotion-rich-cursor] [contenteditable] {
+  caret-color: transparent !important;
+}
+:root[data-vimotion-rich-cursor="block"] ::selection {
+  background: #e8a33d !important;
+  color: #111 !important;
+}
+:root[data-vimotion-rich-cursor="flash"] ::selection {
+  background: #f4d35e !important;
+  color: #111 !important;
+}
