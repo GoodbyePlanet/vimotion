@@ -1,4 +1,5 @@
-import { charClass, isBlank, lineEnd, lineStart } from './text';
+import { linewiseRange } from './operators';
+import { isBlank, lineEnd, lineIndex, lineStart, lineStartOf, runEnd, runStart, scanBalanced } from './text';
 
 /** A text object selects [start, end). */
 export interface TextRange {
@@ -8,6 +9,26 @@ export interface TextRange {
 }
 
 export type TextObjectFn = (text: string, cursor: number, count: number, around: boolean) => TextRange | null;
+
+/**
+ * The "a" in aw and a": take the blanks after [start, end), or the blanks
+ * before it when there are none after. `ls`/`le` bound the line.
+ */
+function withBlanks(text: string, start: number, end: number, ls: number, le: number): TextRange {
+  if (end < le && isBlank(text[end])) {
+    while (end < le && isBlank(text[end])) {
+      end++;
+    }
+
+    return { start, end };
+  }
+
+  while (start > ls && isBlank(text[start - 1])) {
+    start--;
+  }
+
+  return { start, end };
+}
 
 // ---------- words ----------
 
@@ -21,35 +42,15 @@ function wordObject(big: boolean): TextObjectFn {
     }
 
     const pos = Math.min(cursor, le - 1);
-
-    const runEnd = (p: number): number => {
-      const cls = charClass(text[p], big);
-
-      while (p < le && charClass(text[p], big) === cls) {
-        p++;
-      }
-
-      return p;
-    };
-
-    const runStart = (p: number): number => {
-      const cls = charClass(text[p], big);
-
-      while (p > ls && charClass(text[p - 1], big) === cls) {
-        p--;
-      }
-
-      return p;
-    };
-
-    const start = runStart(pos);
-    let end = runEnd(pos);
+    const nextRun = (p: number) => runEnd(text, p, big, le);
+    const start = runStart(text, pos, big, ls);
+    let end = nextRun(pos);
     const startedOnSpace = isBlank(text[pos]);
 
     if (!around) {
       // Each extra count adds the next run, alternating word and whitespace.
       for (let i = 1; i < count && end < le; i++) {
-        end = runEnd(end);
+        end = nextRun(end);
       }
 
       return { start, end };
@@ -57,7 +58,7 @@ function wordObject(big: boolean): TextObjectFn {
 
     // "aw" on whitespace: the whitespace plus the following word.
     if (startedOnSpace && end < le) {
-      end = runEnd(end);
+      end = nextRun(end);
     }
 
     for (let i = 1; i < count; i++) {
@@ -66,7 +67,7 @@ function wordObject(big: boolean): TextObjectFn {
       }
 
       if (end < le) {
-        end = runEnd(end);
+        end = nextRun(end);
       }
     }
 
@@ -74,79 +75,29 @@ function wordObject(big: boolean): TextObjectFn {
       return { start, end };
     }
 
-    // Include trailing whitespace, or leading whitespace if there is none.
-    if (end < le && isBlank(text[end])) {
-      while (end < le && isBlank(text[end])) {
-        end++;
-      }
-
-      return { start, end };
-    }
-
-    let s = start;
-
-    while (s > ls && isBlank(text[s - 1])) {
-      s--;
-    }
-
-    return { start: s, end };
+    return withBlanks(text, start, end, ls, le);
   };
 }
 
 // ---------- brackets ----------
 
-function findEnclosingOpen(text: string, from: number, open: string, close: string): number {
-  let depth = 0;
-
-  for (let q = from; q >= 0; q--) {
-    if (text[q] === close) {
-      depth++;
-    } else if (text[q] === open) {
-      if (depth === 0) {
-        return q;
-      }
-
-      depth--;
-    }
-  }
-
-  return -1;
-}
-
 function bracketObject(open: string, close: string): TextObjectFn {
   return (text, cursor, count, around) => {
-    let openPos: number;
+    // The unmatched `open` at or before `from`.
+    const enclosingOpen = (from: number) => scanBalanced(text, from, -1, close, open, 1);
+    let openPos = text[cursor] === open ? cursor : enclosingOpen(text[cursor] === close ? cursor - 1 : cursor);
 
-    if (text[cursor] === open) {
-      openPos = cursor;
-    } else if (text[cursor] === close) {
-      openPos = findEnclosingOpen(text, cursor - 1, open, close);
-    } else {
-      openPos = findEnclosingOpen(text, cursor, open, close);
+    for (let n = 1; n < count && openPos !== null; n++) {
+      openPos = enclosingOpen(openPos - 1);
     }
 
-    for (let n = 1; n < count && openPos >= 0; n++) {
-      openPos = findEnclosingOpen(text, openPos - 1, open, close);
-    }
-
-    if (openPos < 0) {
+    if (openPos === null) {
       return null;
     }
 
-    // Find the matching close.
-    let depth = 0;
-    let closePos = -1;
+    const closePos = scanBalanced(text, openPos, 1, open, close);
 
-    for (let q = openPos; q < text.length; q++) {
-      if (text[q] === open) {
-        depth++;
-      } else if (text[q] === close && --depth === 0) {
-        closePos = q;
-        break;
-      }
-    }
-
-    if (closePos < 0) {
+    if (closePos === null) {
       return null;
     }
 
@@ -221,20 +172,7 @@ function quoteObject(q: string): TextObjectFn {
       return { start: open + 1, end: close };
     }
 
-    let start = open;
-    let end = close + 1;
-
-    if (end < le && isBlank(text[end])) {
-      while (end < le && isBlank(text[end])) {
-        end++;
-      }
-    } else {
-      while (start > ls && isBlank(text[start - 1])) {
-        start--;
-      }
-    }
-
-    return { start, end };
+    return withBlanks(text, open, close + 1, ls, le);
   };
 }
 
@@ -242,20 +180,7 @@ function quoteObject(q: string): TextObjectFn {
 
 const paragraphObject: TextObjectFn = (text, cursor, count, around) => {
   const lines = text.split('\n');
-  const starts: number[] = [];
-  let off = 0;
-
-  for (const l of lines) {
-    starts.push(off);
-    off += l.length + 1;
-  }
-
-  let idx = 0;
-
-  while (idx + 1 < starts.length && starts[idx + 1] <= cursor) {
-    idx++;
-  }
-
+  const idx = lineIndex(text, cursor);
   const blank = (i: number) => lines[i].trim() === '';
   const kind = blank(idx);
   let first = idx;
@@ -290,7 +215,7 @@ const paragraphObject: TextObjectFn = (text, cursor, count, around) => {
 
   last = Math.min(last, lines.length - 1);
 
-  return { start: starts[first], end: starts[last] + lines[last].length, linewise: true };
+  return linewiseRange(text, lineStartOf(text, first), lineStartOf(text, last));
 };
 
 export const TEXT_OBJECTS: Record<string, TextObjectFn> = {

@@ -4,6 +4,8 @@ import { ext, loadSettings, saveSettings } from '../settings/storage';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 async function main(): Promise<void> {
+  // Ask for the tab now; it does not depend on the settings.
+  const tabs = ext.tabs.query({ active: true, currentWindow: true });
   const s = await loadSettings();
   const enabled = $<HTMLInputElement>('enabled');
 
@@ -12,7 +14,7 @@ async function main(): Promise<void> {
 
   $('options').addEventListener('click', () => void ext.runtime.openOptionsPage());
 
-  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await tabs;
   let host = '';
 
   try {

@@ -1,4 +1,4 @@
-import { isWordChar, lineEnd } from './text';
+import { isWordChar, lineEnd, runEnd, runStart } from './text';
 
 export interface SearchQuery {
   pattern: string;
@@ -15,20 +15,13 @@ export function makeQuery(pattern: string, forward: boolean, wholeWord = false):
   return { pattern, forward, wholeWord, ignoreCase };
 }
 
-function matchesAt(text: string, hay: string, q: SearchQuery, needle: string, i: number): boolean {
-  if (hay.startsWith(needle, i) === false) {
-    return false;
-  }
-
-  if (!q.wholeWord) {
-    return true;
-  }
-
-  return !isWordChar(text[i - 1]) && !isWordChar(text[i + needle.length]);
+/** Is [start, end) a whole keyword, with no word character right outside it? */
+function isWholeWord(text: string, start: number, end: number): boolean {
+  return !isWordChar(text[start - 1]) && !isWordChar(text[end]);
 }
 
 /** All match offsets, in order. */
-export function findAll(text: string, q: SearchQuery): number[] {
+function findAll(text: string, q: SearchQuery): number[] {
   if (!q.pattern) {
     return [];
   }
@@ -38,7 +31,7 @@ export function findAll(text: string, q: SearchQuery): number[] {
   const out: number[] = [];
 
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    if (matchesAt(text, hay, q, needle, i)) {
+    if (!q.wholeWord || isWholeWord(text, i, i + needle.length)) {
       out.push(i);
     }
   }
@@ -92,17 +85,7 @@ export function wordUnderCursor(text: string, cursor: number): { word: string; s
     return null;
   }
 
-  let s = p;
+  const start = runStart(text, p);
 
-  while (s > 0 && isWordChar(text[s - 1])) {
-    s--;
-  }
-
-  let e = p;
-
-  while (e < text.length && isWordChar(text[e])) {
-    e++;
-  }
-
-  return { word: text.slice(s, e), start: s };
+  return { word: text.slice(start, runEnd(text, p)), start };
 }

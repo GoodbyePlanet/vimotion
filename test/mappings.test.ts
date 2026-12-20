@@ -1,7 +1,7 @@
-import { keyFromEvent, parseKeys } from '../src/engine/keynotation';
+import { isPrintable, keyFromEvent, parseKeys } from '../src/engine/keynotation';
 import { formatMapping, Mapper, parseMappings } from '../src/engine/mappings';
 import { type KeyDecision, KeyPipeline } from '../src/engine/pipeline';
-import { Vim } from '../src/engine/vim';
+import { setup } from './helpers';
 
 describe('key notation', () => {
   test.each([
@@ -95,12 +95,8 @@ describe('Mapper', () => {
 
 /** A fake browser field: native keys type into it; the engine syncs from it. */
 function harness(source: string, initial = '|', mode: 'normal' | 'insert' = 'insert') {
-  const cursor = initial.indexOf('|');
-  const field = { text: initial.replace('|', ''), cursor };
-  const vim = new Vim({ multiline: true, tabWidth: 2, autoCloseBrackets: false, scrollLines: () => 3 });
-
-  vim.sync(field.text, field.cursor);
-  vim.setMode(mode);
+  const vim = setup(initial, {}, mode);
+  const field = { text: vim.text, cursor: vim.cursor };
   let timer: (() => void) | null = null;
   const pipe = new KeyPipeline(
     vim,
@@ -127,7 +123,7 @@ function harness(source: string, initial = '|', mode: 'normal' | 'insert' = 'ins
 
       render();
 
-      if (d === 'native' && [...k].length === 1) {
+      if (d === 'native' && isPrintable(k)) {
         field.text = field.text.slice(0, field.cursor) + k + field.text.slice(field.cursor);
         field.cursor += 1;
       }

@@ -2,7 +2,7 @@ import type { Key } from '../engine/keynotation';
 import type { Mapping } from '../engine/mappings';
 import { type KeyDecision, KeyPipeline } from '../engine/pipeline';
 import type { Registers } from '../engine/registers';
-import { Vim } from '../engine/vim';
+import { isVisualMode, type Mode, Vim } from '../engine/vim';
 import type { Settings } from '../settings/schema';
 import type { FieldAdapter, SelectionDirection } from './adapter';
 import type { Overlay } from './overlay';
@@ -34,14 +34,14 @@ export class Controller {
   /** What we last wrote to the field; anything else came from outside. */
   private lastRender: { text: string; start: number; end: number } | null = null;
   /** Engine state right after the last sync, to tell whether keys changed anything. */
-  private synced: { text: string; cursor: number; mode: string } = { text: '', cursor: -1, mode: '' };
+  private synced: { text: string; cursor: number; mode: Mode } = { text: '', cursor: -1, mode: 'normal' };
 
   constructor(
     readonly field: FieldAdapter,
     private config: Config,
     private overlay: Overlay,
     registers: Registers,
-    private onModeChange: (mode: string) => void,
+    private onModeChange: (mode: Mode) => void,
   ) {
     this.vim = new Vim(
       {
@@ -121,6 +121,15 @@ export class Controller {
       this.settle(true);
     }
 
+    // Plain typing in Insert mode: the browser inserts the key, and the engine
+    // reads the field at the next key it handles. Skip reading and rendering
+    // the whole field on every keystroke.
+    if (this.pipeline.passesThrough(key)) {
+      this.overlay.update(this.vim.mode, this.pipeline.pendingDisplay(), this.config.settings.showBadge);
+
+      return 'native';
+    }
+
     const before = this.vim.mode;
     const decision = this.pipeline.handleKey(key);
 
@@ -140,7 +149,7 @@ export class Controller {
     const r = this.lastRender;
     const vim = this.vim;
 
-    if (r && r.text === text && r.start === sel.start && r.end === sel.end) {
+    if (r?.text === text && r.start === sel.start && r.end === sel.end) {
       this.synced = { text: vim.text, cursor: vim.cursor, mode: vim.mode };
 
       return;
@@ -162,7 +171,7 @@ export class Controller {
       } else {
         vim.setVisual(sel.start, sel.end - 1);
       }
-    } else if (vim.mode === 'visual' || vim.mode === 'visualLine') {
+    } else if (isVisualMode(vim.mode)) {
       vim.setMode('normal');
     }
   }
@@ -268,10 +277,8 @@ export class Controller {
 
     field.setCursorStyle(block ? 'block' : null);
 
-    const lh = field.lineHeight();
-
     if (effects.scroll) {
-      this.el.scrollTop += effects.scroll * lh;
+      this.el.scrollTop += effects.scroll * field.lineHeight();
     }
 
     if (vim.mode !== 'insert') {

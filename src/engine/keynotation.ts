@@ -92,32 +92,19 @@ export function isPrintable(key: Key): boolean {
   return [...key].length === 1;
 }
 
+/**
+ * Key names accepted inside <...> (matched without case): every name a
+ * keydown can produce, so each of them can be mapped, plus Vim's aliases.
+ */
 const NAME_ALIASES: Record<string, string> = {
-  esc: 'Esc',
+  ...Object.fromEntries(Object.values(DOM_NAMED).map((name) => [name.toLowerCase(), name])),
   escape: 'Esc',
-  cr: 'CR',
   enter: 'CR',
   return: 'CR',
-  bs: 'BS',
   backspace: 'BS',
-  tab: 'Tab',
-  del: 'Del',
   delete: 'Del',
-  insert: 'Insert',
-  left: 'Left',
-  right: 'Right',
-  up: 'Up',
-  down: 'Down',
-  home: 'Home',
-  end: 'End',
-  pageup: 'PageUp',
-  pagedown: 'PageDown',
   nop: 'Nop',
 };
-
-for (let i = 1; i <= 12; i++) {
-  NAME_ALIASES[`f${i}`] = `F${i}`;
-}
 
 const LITERAL_ALIASES: Record<string, string> = {
   space: ' ',

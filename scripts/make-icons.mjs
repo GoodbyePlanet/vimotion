@@ -1,26 +1,6 @@
 // Draws the toolbar icon (a "V" on a rounded green square) as PNGs, no dependencies.
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
-
-const crcTable = new Uint32Array(256).map((_, n) => {
-  let c = n;
-
-  for (let k = 0; k < 8; k++) {
-    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  }
-
-  return c >>> 0;
-});
-
-const crc32 = (buf) => {
-  let c = 0xffffffff;
-
-  for (const b of buf) {
-    c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
-  }
-
-  return (c ^ 0xffffffff) >>> 0;
-};
+import { crc32, deflateSync } from 'node:zlib';
 
 const chunk = (type, data) => {
   const len = Buffer.alloc(4);

@@ -1,4 +1,5 @@
 import { diffText } from '../engine/text';
+import type { FieldSelection } from './adapter';
 
 export type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -20,7 +21,7 @@ export function isEditableField(el: unknown): el is Field {
     return true;
   }
 
-  return node.tagName === 'INPUT' && INPUT_TYPES.has((node as HTMLInputElement).type);
+  return node.tagName === 'INPUT' && INPUT_TYPES.has(node.type);
 }
 
 /** The element a DOM event really happened on, looking inside shadow roots. */
@@ -39,7 +40,7 @@ export function deepActiveElement(doc: Document = document): Element | null {
   return el;
 }
 
-export function readSelection(el: Field): { start: number; end: number; backward: boolean } {
+export function readSelection(el: Field): FieldSelection {
   const len = el.value.length;
   const start = el.selectionStart ?? len;
   const end = el.selectionEnd ?? start;
@@ -85,6 +86,22 @@ export function writeValue(el: Field, next: string): void {
   }
 
   el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: d.inserted }));
+}
+
+/**
+ * Set a data-* attribute, or remove it for null. Skips the write when nothing
+ * changes: this runs on every key, and pages may watch these elements.
+ */
+export function setData(el: HTMLElement, key: string, value: string | null): void {
+  if ((el.dataset[key] ?? null) === value) {
+    return;
+  }
+
+  if (value === null) {
+    delete el.dataset[key];
+  } else {
+    el.dataset[key] = value;
+  }
 }
 
 export function lineHeightOf(el: Element): number {

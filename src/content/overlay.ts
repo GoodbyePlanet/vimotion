@@ -1,11 +1,12 @@
 import type { Mode } from '../engine/vim';
 
+/** The badge's mode label. The command line shows only the typed command. */
 const LABELS: Record<Mode, string> = {
   normal: 'NORMAL',
   insert: 'INSERT',
   visual: 'VISUAL',
   visualLine: 'V-LINE',
-  cmdline: 'NORMAL',
+  cmdline: '',
 };
 
 const STYLE = `
@@ -95,9 +96,16 @@ export class Overlay {
       return;
     }
 
-    this.badge.dataset.mode = mode;
-    this.modeEl.textContent = mode === 'cmdline' ? '' : LABELS[mode];
-    this.pendingEl.textContent = pending;
+    // This runs on every key: touch the DOM only for what changed.
+    if (this.badge.dataset.mode !== mode) {
+      this.badge.dataset.mode = mode;
+      this.modeEl.textContent = LABELS[mode];
+    }
+
+    if (this.pendingEl.textContent !== pending) {
+      this.pendingEl.textContent = pending;
+    }
+
     this.badge.classList.add('show');
     this.position();
   }

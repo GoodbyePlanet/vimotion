@@ -21,11 +21,19 @@ function showStatus(text: string): void {
   }, 1500);
 }
 
+function isCheckbox(el: Control): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'checkbox';
+}
+
+function isNumberInput(el: Control): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'number';
+}
+
 function fill(s: Settings): void {
   for (const el of controls) {
     const value = s[el.dataset.key as Key];
 
-    if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+    if (isCheckbox(el)) {
       el.checked = Boolean(value);
     } else {
       el.value = String(value);
@@ -36,11 +44,11 @@ function fill(s: Settings): void {
 }
 
 function read(el: Control): unknown {
-  if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+  if (isCheckbox(el)) {
     return el.checked;
   }
 
-  if (el instanceof HTMLInputElement && el.type === 'number') {
+  if (isNumberInput(el)) {
     return Number(el.value);
   }
 
@@ -83,7 +91,7 @@ async function save(): Promise<void> {
 
   // Show clamped numbers, except in the field being typed in.
   for (const el of controls) {
-    if (el instanceof HTMLInputElement && el.type === 'number' && el !== document.activeElement) {
+    if (isNumberInput(el) && el !== document.activeElement) {
       el.value = String(s[el.dataset.key as Key]);
     }
   }
@@ -92,7 +100,7 @@ async function save(): Promise<void> {
 }
 
 for (const el of controls) {
-  el.addEventListener(el instanceof HTMLInputElement && el.type === 'checkbox' ? 'change' : 'input', () => {
+  el.addEventListener(isCheckbox(el) ? 'change' : 'input', () => {
     if (el === mappingsBox) {
       validateMappings();
     }

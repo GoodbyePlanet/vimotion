@@ -1,6 +1,8 @@
+import type { Operator } from './operators';
 import {
+  BRACKETS,
   charClass,
-  column,
+  clamp,
   firstNonBlank,
   isEmptyLine,
   isSpace,
@@ -9,6 +11,9 @@ import {
   lineIndex,
   lineStart,
   lineStartOf,
+  runEnd,
+  runStart,
+  scanBalanced,
 } from './text';
 
 export type MotionType = 'exclusive' | 'inclusive' | 'linewise';
@@ -29,9 +34,11 @@ export interface MotionContext {
   hasCount: boolean;
   desiredCol: number;
   /** Operator the motion is for, if any ("d", "c", "y", ...). */
-  operator?: string;
+  operator?: Operator;
   /** Character argument for f/F/t/T. */
   arg?: string;
+  /** f/F/t/T repeated by ; or , (t and T then skip a match right next to the cursor). */
+  isRepeat?: boolean;
 }
 
 export type MotionFn = (ctx: MotionContext) => MotionResult | null;
@@ -46,12 +53,9 @@ export function nextWordStart(text: string, pos: number, big: boolean): number {
   }
 
   let p = pos;
-  const cls = charClass(text[p], big);
 
-  if (cls !== 0) {
-    while (p < len && charClass(text[p], big) === cls) {
-      p++;
-    }
+  if (charClass(text[p], big) !== 0) {
+    p = runEnd(text, p, big);
   }
 
   while (p < len && isSpace(text[p])) {
@@ -83,13 +87,7 @@ export function nextWordEnd(text: string, pos: number, big: boolean): number {
     return Math.max(pos, len - 1);
   }
 
-  const cls = charClass(text[p], big);
-
-  while (p + 1 < len && charClass(text[p + 1], big) === cls) {
-    p++;
-  }
-
-  return p;
+  return runEnd(text, p, big) - 1;
 }
 
 export function prevWordStart(text: string, pos: number, big: boolean): number {
@@ -107,23 +105,14 @@ export function prevWordStart(text: string, pos: number, big: boolean): number {
     return 0;
   }
 
-  const cls = charClass(text[p], big);
-
-  while (p > 0 && charClass(text[p - 1], big) === cls) {
-    p--;
-  }
-
-  return p;
+  return runStart(text, p, big);
 }
 
 export function prevWordEnd(text: string, pos: number, big: boolean): number {
   let p = pos;
-  const cls = charClass(text[p], big);
 
-  if (cls !== 0) {
-    while (p >= 0 && charClass(text[p], big) === cls) {
-      p--;
-    }
+  if (charClass(text[p], big) !== 0) {
+    p = runStart(text, p, big) - 1;
   }
 
   while (p >= 0 && isSpace(text[p])) {
@@ -161,21 +150,9 @@ function wordForward(big: boolean): MotionFn {
 
     // "cw" on a non-blank behaves like "ce" (but stays inside the current word).
     if (operator === 'c' && !isSpace(text[cursor])) {
-      let p = cursor;
+      const wordEnd = runEnd(text, cursor, big) - 1;
 
-      for (let i = 0; i < count; i++) {
-        if (i === 0) {
-          const cls = charClass(text[p], big);
-
-          while (p + 1 < text.length && charClass(text[p + 1], big) === cls) {
-            p++;
-          }
-        } else {
-          p = nextWordEnd(text, p, big);
-        }
-      }
-
-      return { pos: p, type: 'inclusive' };
+      return { pos: repeat(count - 1, wordEnd, (p) => nextWordEnd(text, p, big)), type: 'inclusive' };
     }
 
     let pos = repeat(count, cursor, (p) => nextWordStart(text, p, big));
@@ -241,7 +218,7 @@ function verticalMotion(dir: 1 | -1): MotionFn {
   return ({ text, cursor, count, desiredCol }) => {
     const cur = lineIndex(text, cursor);
     const last = lineCount(text) - 1;
-    const target = Math.max(0, Math.min(last, cur + dir * count));
+    const target = clamp(cur + dir * count, 0, last);
 
     if (target === cur) {
       return null;
@@ -310,10 +287,17 @@ const right: MotionFn = ({ text, cursor, count, operator }) => {
 
 // ---------- find char ----------
 
+export type FindKind = 'f' | 'F' | 't' | 'T';
+
+/** f, F, t and T: motions whose next key is a character argument. */
+export function isFindKind(key: string): key is FindKind {
+  return key === 'f' || key === 'F' || key === 't' || key === 'T';
+}
+
 export function findChar(
   text: string,
   cursor: number,
-  kind: 'f' | 'F' | 't' | 'T',
+  kind: FindKind,
   ch: string,
   count: number,
   isRepeat = false,
@@ -348,13 +332,13 @@ export function findChar(
   return kind === 'T' ? p + 1 : p;
 }
 
-function findMotion(kind: 'f' | 'F' | 't' | 'T'): MotionFn {
-  return ({ text, cursor, count, arg }) => {
+function findMotion(kind: FindKind): MotionFn {
+  return ({ text, cursor, count, arg, isRepeat }) => {
     if (!arg) {
       return null;
     }
 
-    const pos = findChar(text, cursor, kind, arg, count);
+    const pos = findChar(text, cursor, kind, arg, count, isRepeat);
 
     if (pos === null) {
       return null;
@@ -402,28 +386,23 @@ function paragraphMotion(dir: 1 | -1): MotionFn {
   };
 }
 
-const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', ')': '(', ']': '[', '}': '{' };
+/** Every bracket mapped to its partner, in both directions. */
+const PAIRS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(BRACKETS).flatMap(([open, close]) => [
+    [open, close],
+    [close, open],
+  ]),
+);
 
 export function matchBracket(text: string, pos: number): number | null {
-  const open = text[pos];
-  const close = PAIRS[open];
+  const bracket = text[pos];
+  const partner = PAIRS[bracket];
 
-  if (!close) {
+  if (!partner) {
     return null;
   }
 
-  const forward = open === '(' || open === '[' || open === '{';
-  let depth = 0;
-
-  for (let p = pos; p >= 0 && p < text.length; p += forward ? 1 : -1) {
-    if (text[p] === open) {
-      depth++;
-    } else if (text[p] === close && --depth === 0) {
-      return p;
-    }
-  }
-
-  return null;
+  return scanBalanced(text, pos, bracket in BRACKETS ? 1 : -1, bracket, partner);
 }
 
 const percent: MotionFn = ({ text, cursor }) => {
@@ -477,8 +456,3 @@ export const MOTIONS: Record<string, MotionFn> = {
   t: findMotion('t'),
   T: findMotion('T'),
 };
-
-/** Motions whose next key is a character argument. */
-export const CHAR_ARG_MOTIONS = new Set(['f', 'F', 't', 'T']);
-
-export { column };

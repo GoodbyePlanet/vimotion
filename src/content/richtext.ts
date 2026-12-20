@@ -1,6 +1,6 @@
 import { diffText } from '../engine/text';
 import type { CursorStyle, FieldAdapter, FieldSelection, SelectionDirection } from './adapter';
-import { lineHeightOf } from './field';
+import { lineHeightOf, setData } from './field';
 
 // The text model of a contenteditable element.
 //
@@ -443,7 +443,7 @@ export class ContentEditableAdapter implements FieldAdapter {
     }
 
     const anchor = m.fromDom(s.anchorNode, s.anchorOffset);
-    const focus = this.el.contains(s.focusNode) ? m.fromDom(s.focusNode, s.focusOffset) : anchor;
+    const focus = s.isCollapsed || !this.el.contains(s.focusNode) ? anchor : m.fromDom(s.focusNode, s.focusOffset);
 
     return { start: Math.min(anchor, focus), end: Math.max(anchor, focus), backward: focus < anchor };
   }
@@ -546,13 +546,7 @@ export class ContentEditableAdapter implements FieldAdapter {
     // Styled on <html>, not on the editor: editor libraries watch their own
     // root for attribute changes. A document has one selection, so this
     // only ever styles the editor that has focus.
-    const html = this.el.ownerDocument.documentElement;
-
-    if (style) {
-      html.dataset.vimotionRichCursor = style;
-    } else {
-      delete html.dataset.vimotionRichCursor;
-    }
+    setData(this.el.ownerDocument.documentElement, 'vimotionRichCursor', style);
   }
 
   lineHeight(): number {

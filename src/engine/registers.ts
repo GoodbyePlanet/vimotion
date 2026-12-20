@@ -19,13 +19,9 @@ export class Registers {
   private lastWritten: string | null = null;
 
   constructor(
-    private clipboard: ClipboardBridge | null = null,
+    private readonly clipboard: ClipboardBridge | null = null,
     public clipboardSync = false,
   ) {}
-
-  setClipboard(bridge: ClipboardBridge | null): void {
-    this.clipboard = bridge;
-  }
 
   /** Store text from a yank (kind "yank") or a delete/change (kind "delete"). */
   store(name: string | undefined, reg: Register, kind: 'yank' | 'delete'): void {
@@ -94,7 +90,7 @@ export class Registers {
   private readClipboard(): Register | undefined {
     const text = this.clipboard?.read();
 
-    if (text === null || text === undefined || text === '') {
+    if (!text) {
       return undefined;
     }
 

@@ -1,9 +1,9 @@
 // End-to-end check in real Chromium with the built extension loaded.
 // Usage: npm run build && node test/e2e/run.mjs
+import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { mkdtemp, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as esbuild from 'esbuild';
 import { chromium } from 'playwright-core';
@@ -21,11 +21,9 @@ async function findChromium() {
   for (const d of dirs) {
     const app = join(cache, d, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
 
-    try {
-      await readFile(app).catch(() => null);
-
+    if (existsSync(app)) {
       return app;
-    } catch {}
+    }
   }
 
   throw new Error('No Playwright Chromium found; set CHROMIUM_PATH');
@@ -97,6 +95,13 @@ const keys = async (seq, delay = 0) => {
 
 const typeText = (s) => page.keyboard.type(s);
 
+/** Give #text a new value and focus it again, so Vimotion starts afresh on it. */
+const resetText = async (value) => {
+  await page.fill('#text', value);
+  await page.focus('#area');
+  await page.focus('#text');
+};
+
 await check('jj leaves insert mode without leaving j behind', async () => {
   await page.fill('#text', '');
   await page.focus('#text');
@@ -126,9 +131,7 @@ await check('normal-mode keys do not reach page shortcuts', async () => {
 });
 
 await check('dw, u, Ctrl-r', async () => {
-  await page.fill('#text', 'hello world foo');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('hello world foo');
   await keys(['Escape', '0', 'd', 'w']);
   eq((await sel('text')).value, 'world foo');
   await keys(['u']);
@@ -138,9 +141,7 @@ await check('dw, u, Ctrl-r', async () => {
 });
 
 await check('i in normal mode inserts before the cursor character', async () => {
-  await page.fill('#text', 'hello');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('hello');
   await keys(['Escape', '0', 'l', 'i']);
   await typeText('ZZ');
   eq((await sel('text')).value, 'hZZello');
@@ -148,9 +149,7 @@ await check('i in normal mode inserts before the cursor character', async () => 
 });
 
 await check('ciw then dot repeat', async () => {
-  await page.fill('#text', 'one two three');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('one two three');
   await keys(['Escape', '0', 'c', 'i', 'w']);
   await typeText('X');
   await keys(['Escape', 'w', '.']);
@@ -218,18 +217,14 @@ await check('password and search inputs work', async () => {
 });
 
 await check('yank goes to the system clipboard', async () => {
-  await page.fill('#text', 'copy me');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('copy me');
   await keys(['Escape', '0', 'y', 'i', 'w']);
   await page.waitForTimeout(100);
   eq(await page.evaluate(() => navigator.clipboard.readText()), 'copy', 'clipboard');
 });
 
 await check('Cmd/Ctrl+V in normal mode pastes after the cursor', async () => {
-  await page.fill('#text', 'ab');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('ab');
   await page.evaluate(() => navigator.clipboard.writeText('XY'));
   await keys(['Escape', '0', 'ControlOrMeta+v']);
   eq((await sel('text')).value, 'aXYb');
@@ -237,9 +232,7 @@ await check('Cmd/Ctrl+V in normal mode pastes after the cursor', async () => {
 
 await check('keys sent by page scripts are ignored, so a page cannot paste the clipboard', async () => {
   await page.evaluate(() => navigator.clipboard.writeText('clipboard text'));
-  await page.fill('#text', 'ab');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('ab');
   await page.waitForTimeout(100); // Vimotion reads the clipboard when a field gets focus
   await page.evaluate(() => {
     const el = document.getElementById('text');
@@ -286,9 +279,7 @@ await check('settings changes apply live (custom mapping jk)', async () => {
 
   await worker.evaluate(() => chrome.storage.sync.set({ mappings: 'inoremap jk <Esc>\n' }));
   await page.waitForTimeout(200);
-  await page.fill('#text', '');
-  await page.focus('#area');
-  await page.focus('#text');
+  await resetText('');
   await typeText('hijk');
   const s = await sel('text');
 

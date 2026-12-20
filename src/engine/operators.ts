@@ -1,5 +1,13 @@
 import { firstNonBlank, isBlank, lineEnd, lineIndex, lineStart, lineStartOf } from './text';
 
+const OPERATORS = ['d', 'c', 'y', '>', '<', 'gu', 'gU', 'g~'] as const;
+
+export type Operator = (typeof OPERATORS)[number];
+
+export function isOperator(key: string): key is Operator {
+  return (OPERATORS as readonly string[]).includes(key);
+}
+
 /** A resolved operator range. For linewise ranges, start/end span whole lines. */
 export interface OpRange {
   start: number;
@@ -13,6 +21,11 @@ export function linewiseRange(text: string, a: number, b: number): OpRange {
   const hi = Math.max(a, b);
 
   return { start: lineStart(text, lo), end: lineEnd(text, hi), linewise: true };
+}
+
+/** The whole lines a range touches (for > and <, which always work on lines). */
+export function toLinewise(text: string, r: OpRange): OpRange {
+  return r.linewise ? r : linewiseRange(text, r.start, Math.max(r.start, r.end - 1));
 }
 
 /** Range covering `count` lines starting at the cursor's line. */
@@ -104,12 +117,7 @@ export function joinLines(
       return i === 0 ? null : { text: t, cursor: at };
     }
 
-    let next = nl + 1;
-
-    while (next < t.length && isBlank(t[next])) {
-      next++;
-    }
-
+    const next = firstNonBlank(t, nl + 1);
     let left = nl;
 
     if (insertSpace) {

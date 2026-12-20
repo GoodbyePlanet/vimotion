@@ -1,20 +1,26 @@
 import { type Key, isPrintable, keysToDisplay } from './keynotation';
 import type { MapMode } from './mappings';
-import { CHAR_ARG_MOTIONS, findChar, MOTIONS, type MotionResult, posAtColumn } from './motions';
+import { type FindKind, isFindKind, MOTIONS, type MotionResult, posAtColumn } from './motions';
 import {
   deleteLines,
+  isOperator,
   joinLines,
   linesRange,
   linewiseRange,
   linewiseText,
+  type Operator,
   type OpRange,
   shiftLines,
   toggleCase,
+  toLinewise,
 } from './operators';
-import { type ClipboardBridge, Registers } from './registers';
+import { Registers } from './registers';
 import { makeQuery, type SearchQuery, searchFrom, wordUnderCursor } from './search';
 import {
+  appendPos,
+  BRACKETS,
   charClass,
+  clamp,
   clampNormal,
   column,
   diffText,
@@ -29,11 +35,16 @@ import {
   lineStart,
   lineStartOf,
   replaceRange,
+  runStart,
 } from './text';
 import { TEXT_OBJECTS } from './textobjects';
 import { type Snapshot, UndoStack } from './undo';
 
 export type Mode = 'normal' | 'insert' | 'visual' | 'visualLine' | 'cmdline';
+
+export function isVisualMode(mode: Mode): mode is 'visual' | 'visualLine' {
+  return mode === 'visual' || mode === 'visualLine';
+}
 
 export interface EngineOptions {
   /** textarea (true) or single-line input (false). */
@@ -53,6 +64,9 @@ export interface Effects {
   message?: string;
 }
 
+/** A key that needs one more key: g, a register ("), f/F/t/T, r, or a text object (i/a). */
+type Prefix = 'g' | '"' | FindKind | 'r' | 'i' | 'a';
+
 interface Pending {
   /** Every key of the command so far, for the pending display. */
   keys: Key[];
@@ -60,10 +74,10 @@ interface Pending {
   repeatKeys: Key[];
   register?: string;
   count1: string;
-  op?: string;
+  op?: Operator;
   count2: string;
-  /** Multi-key prefix waiting for its next key: g, ", f/F/t/T, r, i/a. */
-  prefix: string;
+  /** Prefix waiting for its next key, or '' for none. */
+  prefix: Prefix | '';
 }
 
 interface InsertSession {
@@ -81,7 +95,6 @@ interface CmdLine {
   type: '/' | '?';
   text: string;
   returnMode: 'normal' | 'visual' | 'visualLine';
-  pending: Pending;
 }
 
 interface LastChange {
@@ -90,13 +103,29 @@ interface LastChange {
   insertText?: string;
 }
 
-const OPERATORS = new Set(['d', 'c', 'y', '>', '<']);
-const G_OPERATORS = new Set(['u', 'U', '~']);
 const ESCAPES = new Set(['<Esc>', '<C-[>', '<C-c>']);
-const OPEN_PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-const CLOSERS = new Set([')', ']', '}']);
+const CLOSERS = new Set(Object.values(BRACKETS));
 const QUOTES = new Set(['"', "'", '`']);
 const MAX_COUNT = 9999;
+
+/** ; repeats the last f/F/t/T; , repeats it in the other direction. */
+const REVERSE_FIND: Record<FindKind, FindKind> = { f: 'F', F: 'f', t: 'T', T: 't' };
+
+/** Visual-mode keys that run an operator on the selection (`lines`: on whole lines). */
+const VISUAL_OPERATORS = new Map<Key, { op: Operator; lines?: boolean }>([
+  ['x', { op: 'd' }],
+  ['<Del>', { op: 'd' }],
+  ['X', { op: 'd', lines: true }],
+  ['D', { op: 'd', lines: true }],
+  ['s', { op: 'c' }],
+  ['C', { op: 'c', lines: true }],
+  ['S', { op: 'c', lines: true }],
+  ['R', { op: 'c', lines: true }],
+  ['Y', { op: 'y', lines: true }],
+  ['~', { op: 'g~' }],
+  ['u', { op: 'gu' }],
+  ['U', { op: 'gU' }],
+]);
 
 function emptyPending(): Pending {
   return { keys: [], repeatKeys: [], count1: '', count2: '', prefix: '' };
@@ -123,7 +152,7 @@ export class Vim {
   private p: Pending = emptyPending();
   private insert: InsertSession | null = null;
   private lastSearch: SearchQuery | null = null;
-  private lastFind: { kind: 'f' | 'F' | 't' | 'T'; ch: string } | null = null;
+  private lastFind: { kind: FindKind; ch: string } | null = null;
   private lastChange: LastChange | null = null;
   private replaying = false;
   private effects: Effects = {};
@@ -139,7 +168,7 @@ export class Vim {
 
   /** Replace the engine's view of the field (call before feeding keys). */
   sync(text: string, cursor: number): void {
-    cursor = Math.max(0, Math.min(cursor, text.length));
+    cursor = clamp(cursor, 0, text.length);
 
     if (this.mode === 'normal') {
       cursor = clampNormal(text, cursor);
@@ -152,11 +181,6 @@ export class Vim {
 
     this.text = text;
     this.cursor = cursor;
-  }
-
-  setClipboard(bridge: ClipboardBridge | null, sync: boolean): void {
-    this.registers.setClipboard(bridge);
-    this.registers.clipboardSync = sync;
   }
 
   /** Enter a mode directly (on focus, from mouse selection...). */
@@ -206,7 +230,7 @@ export class Vim {
       return null;
     }
 
-    if (this.mode === 'visual' || this.mode === 'visualLine') {
+    if (this.isVisual) {
       return 'v';
     }
 
@@ -224,6 +248,7 @@ export class Vim {
 
   /** In Insert mode, should this key go to the engine instead of the browser? */
   wantsInsertKey(key: Key): boolean {
+    // <C-c> is not claimed: Ctrl+C stays the browser's copy.
     if (key === '<Esc>' || key === '<C-[>') {
       return true;
     }
@@ -236,7 +261,7 @@ export class Vim {
       return false;
     }
 
-    if (key in OPEN_PAIRS || CLOSERS.has(key) || QUOTES.has(key)) {
+    if (key in BRACKETS || CLOSERS.has(key) || QUOTES.has(key)) {
       return true;
     }
 
@@ -282,7 +307,7 @@ export class Vim {
    * keys of an Insert-mode mapping such as "jj" that were already typed).
    */
   removeBeforeCursor(s: string): boolean {
-    if (s === '' || this.cursor < s.length || this.text.slice(this.cursor - s.length, this.cursor) !== s) {
+    if (s === '' || !this.text.endsWith(s, this.cursor)) {
       return false;
     }
 
@@ -321,7 +346,7 @@ export class Vim {
       this.text = replaceRange(this.text, r.start, r.end, '');
       at = r.start;
     } else {
-      at = lineEnd(this.text, this.cursor) === this.cursor ? this.cursor : this.cursor + 1;
+      at = appendPos(this.text, this.cursor);
     }
 
     this.text = replaceRange(this.text, at, at, text);
@@ -340,7 +365,7 @@ export class Vim {
   // ------------------------------------------------------- command parsing
 
   private get isVisual(): boolean {
-    return this.mode === 'visual' || this.mode === 'visualLine';
+    return isVisualMode(this.mode);
   }
 
   private count(): number {
@@ -404,7 +429,7 @@ export class Vim {
       return this.setPrefix('"');
     }
 
-    if (CHAR_ARG_MOTIONS.has(key)) {
+    if (isFindKind(key)) {
       return this.setPrefix(key);
     }
 
@@ -417,11 +442,11 @@ export class Vim {
     }
 
     // guu / gUU / g~~ : the operator's last key doubles it.
-    if (p.op && p.op.length === 2 && key === p.op[1]) {
+    if (p.op?.length === 2 && key === p.op[1]) {
       return this.doubledOperator(p.op);
     }
 
-    if (OPERATORS.has(key)) {
+    if (isOperator(key)) {
       return this.operatorKey(key);
     }
 
@@ -456,13 +481,13 @@ export class Vim {
     return this.normalCommand(key);
   }
 
-  private setPrefix(prefix: string): boolean {
+  private setPrefix(prefix: Prefix): boolean {
     this.p.prefix = prefix;
 
     return true;
   }
 
-  private handlePrefixed(prefix: string, key: Key): boolean {
+  private handlePrefixed(prefix: Prefix, key: Key): boolean {
     switch (prefix) {
       case '"':
         if (/^[a-zA-Z0-9"+*_]$/.test(key)) {
@@ -495,42 +520,21 @@ export class Vim {
 
       case 'g':
         return this.gCommand(key);
-
-      default:
-        return this.cancel();
     }
   }
 
   private gCommand(key: Key): boolean {
-    const p = this.p;
+    const name = `g${key}`;
 
-    if (key === 'g' || key === 'e' || key === 'E') {
-      const name = `g${key}`;
-
+    if (name in MOTIONS) {
       return this.motion(() => MOTIONS[name](this.motionContext()));
     }
 
-    if (G_OPERATORS.has(key)) {
-      const op = `g${key}`;
-
-      if (this.isVisual) {
-        return this.applyVisual(op);
-      }
-
-      if (p.op === op) {
-        return this.doubledOperator(op);
-      }
-
-      if (p.op) {
-        return this.cancel();
-      }
-
-      p.op = op;
-
-      return true;
+    if (isOperator(name)) {
+      return this.operatorKey(name);
     }
 
-    if (key === 'J' && !p.op) {
+    if (key === 'J' && !this.p.op) {
       if (this.isVisual) {
         return this.visualJoin(false);
       }
@@ -541,7 +545,7 @@ export class Vim {
     return this.cancel();
   }
 
-  private operatorKey(key: Key): boolean {
+  private operatorKey(key: Operator): boolean {
     const p = this.p;
 
     if (this.isVisual) {
@@ -581,27 +585,19 @@ export class Vim {
     }
 
     if (this.p.op) {
-      return this.operatorOverMotion(res);
+      return this.operatorOverMotion(this.p.op, res);
     }
 
-    let pos = res.pos;
-
-    if (this.mode === 'normal') {
-      pos = clampNormal(this.text, pos);
-    } else {
-      pos = Math.max(0, Math.min(pos, this.text.length));
-    }
-
-    this.cursor = pos;
+    this.cursor = this.mode === 'normal' ? clampNormal(this.text, res.pos) : clamp(res.pos, 0, this.text.length);
 
     if (!res.keepCol) {
-      this.desiredCol = res.col ?? column(this.text, pos);
+      this.desiredCol = res.col ?? column(this.text, this.cursor);
     }
 
     return this.cancel();
   }
 
-  private operatorOverMotion(res: MotionResult): boolean {
+  private operatorOverMotion(op: Operator, res: MotionResult): boolean {
     const text = this.text;
     let range: OpRange;
 
@@ -632,10 +628,10 @@ export class Vim {
       }
     }
 
-    return this.applyOperator(this.p.op!, range, res.pos);
+    return this.applyOperator(op, range, res.pos);
   }
 
-  private doubledOperator(op: string): boolean {
+  private doubledOperator(op: Operator): boolean {
     return this.applyOperator(op, linesRange(this.text, this.cursor, this.count()));
   }
 
@@ -663,11 +659,14 @@ export class Vim {
       return this.cancel();
     }
 
-    if (res.end <= res.start && !res.linewise && this.p.op !== 'c') {
+    const op = this.p.op;
+
+    // An empty object is an error, except for c (ci( on "()" types inside).
+    if (!op || (res.end <= res.start && !res.linewise && op !== 'c')) {
       return this.cancel();
     }
 
-    return this.applyOperator(this.p.op!, { start: res.start, end: res.end, linewise: !!res.linewise });
+    return this.applyOperator(op, { start: res.start, end: res.end, linewise: !!res.linewise });
   }
 
   private repeatFind(reverse: boolean): boolean {
@@ -677,18 +676,9 @@ export class Vim {
       return this.cancel();
     }
 
-    const flip: Record<string, 'f' | 'F' | 't' | 'T'> = { f: 'F', F: 'f', t: 'T', T: 't' };
-    const kind = reverse ? flip[lf.kind] : lf.kind;
+    const kind = reverse ? REVERSE_FIND[lf.kind] : lf.kind;
 
-    return this.motion(() => {
-      const pos = findChar(this.text, this.cursor, kind, lf.ch, this.count(), true);
-
-      if (pos === null) {
-        return null;
-      }
-
-      return { pos, type: kind === 'f' || kind === 't' ? 'inclusive' : 'exclusive' };
-    });
+    return this.motion(() => MOTIONS[kind]({ ...this.motionContext(), arg: lf.ch, isRepeat: true }));
   }
 
   // ---------------------------------------------------------------- search
@@ -739,10 +729,10 @@ export class Vim {
     return this.runSearch(this.lastSearch, w.start, false, this.count());
   }
 
-  private startCmdline(type: string): boolean {
-    const returnMode = this.mode === 'visual' || this.mode === 'visualLine' ? this.mode : 'normal';
+  private startCmdline(type: '/' | '?'): boolean {
+    const returnMode = isVisualMode(this.mode) ? this.mode : 'normal';
 
-    this.cmdline = { type: type as '/' | '?', text: '', returnMode, pending: this.p };
+    this.cmdline = { type, text: '', returnMode };
     this.mode = 'cmdline';
 
     return true;
@@ -770,7 +760,6 @@ export class Vim {
         return this.cancel();
       }
 
-      this.p = cl.pending;
       this.p.repeatKeys.push(...[...cl.text], '<CR>');
       this.lastSearch = makeQuery(pattern, cl.type === '/');
       const q = this.lastSearch;
@@ -831,7 +820,7 @@ export class Vim {
     };
   }
 
-  private applyOperator(op: string, range: OpRange, motionPos?: number): boolean {
+  private applyOperator(op: Operator, range: OpRange, motionPos?: number): boolean {
     const text = this.text;
     const reg = this.p.register;
     const content = range.linewise ? linewiseText(text, range) : text.slice(range.start, range.end);
@@ -896,7 +885,7 @@ export class Vim {
       case '>':
       case '<': {
         this.saveUndo();
-        const lines = range.linewise ? range : linewiseRange(text, range.start, Math.max(range.start, range.end - 1));
+        const lines = toLinewise(text, range);
 
         this.text = shiftLines(text, lines, op === '>' ? 1 : -1, this.options.tabWidth);
         this.cursor = firstNonBlank(this.text, lines.start);
@@ -918,9 +907,6 @@ export class Vim {
 
         return this.cancel();
       }
-
-      default:
-        return this.cancel();
     }
   }
 
@@ -937,7 +923,7 @@ export class Vim {
         return this.startInsert(c, count);
 
       case 'a':
-        return this.startInsert(lineEnd(text, c) > c ? c + 1 : c, count);
+        return this.startInsert(appendPos(text, c), count);
 
       case 'I':
         return this.startInsert(firstNonBlank(text, c), count);
@@ -981,8 +967,7 @@ export class Vim {
 
       case 'C':
       case 'D': {
-        const lastLine = Math.min(lineIndex(text, c) + count - 1, lineCount(text) - 1);
-        const end = lineEnd(text, lineStartOf(text, lastLine));
+        const end = linesRange(text, c, count).end;
 
         return this.applyOperator(key === 'C' ? 'c' : 'd', { start: c, end, linewise: false });
       }
@@ -1120,7 +1105,7 @@ export class Vim {
       }
 
       body = body.repeat(count);
-      const at = before || lineEnd(text, c) === c ? c : c + 1;
+      const at = before ? c : appendPos(text, c);
 
       this.text = replaceRange(text, at, at, body);
       this.cursor = clampNormal(this.text, at + Math.max(0, body.length - 1));
@@ -1242,7 +1227,7 @@ export class Vim {
   private scroll(dir: 1 | -1): boolean {
     const lines = this.hasCount() ? this.count() : Math.max(1, this.options.scrollLines());
     const cur = lineIndex(this.text, this.cursor);
-    const target = Math.max(0, Math.min(lineCount(this.text) - 1, cur + dir * lines));
+    const target = clamp(cur + dir * lines, 0, lineCount(this.text) - 1);
 
     this.cursor = posAtColumn(this.text, target, this.desiredCol);
 
@@ -1269,6 +1254,16 @@ export class Vim {
   }
 
   private visualCommand(key: Key): boolean {
+    const operator = VISUAL_OPERATORS.get(key);
+
+    if (operator) {
+      if (operator.lines) {
+        this.mode = 'visualLine';
+      }
+
+      return this.applyVisual(operator.op);
+    }
+
     switch (key) {
       case 'v':
       case 'V': {
@@ -1293,40 +1288,6 @@ export class Vim {
         return this.cancel();
       }
 
-      case 'x':
-      case '<Del>':
-        return this.applyVisual('d');
-
-      case 's':
-        return this.applyVisual('c');
-
-      case 'X':
-      case 'D':
-        this.mode = 'visualLine';
-
-        return this.applyVisual('d');
-
-      case 'C':
-      case 'S':
-      case 'R':
-        this.mode = 'visualLine';
-
-        return this.applyVisual('c');
-
-      case 'Y':
-        this.mode = 'visualLine';
-
-        return this.applyVisual('y');
-
-      case '~':
-        return this.applyVisual('g~');
-
-      case 'u':
-        return this.applyVisual('gu');
-
-      case 'U':
-        return this.applyVisual('gU');
-
       case 'J':
         return this.visualJoin(true);
 
@@ -1348,7 +1309,7 @@ export class Vim {
     }
   }
 
-  private applyVisual(op: string): boolean {
+  private applyVisual(op: Operator): boolean {
     const range = this.visualRange();
     const start = range.start;
 
@@ -1362,12 +1323,7 @@ export class Vim {
 
     // Visual changes are not dot-repeatable here; keep "." on the previous change.
     const saved = this.lastChange;
-    const replaying = this.replaying;
-
-    this.replaying = true;
     const r = op === '>' || op === '<' ? this.shiftVisual(op, range) : this.applyOperator(op, range);
-
-    this.replaying = replaying;
 
     if (this.insert) {
       this.insert.repeatKeys = null;
@@ -1378,8 +1334,8 @@ export class Vim {
     return r;
   }
 
-  private shiftVisual(op: string, range: OpRange): boolean {
-    const lines = linewiseRange(this.text, range.start, Math.max(range.start, range.end - (range.linewise ? 0 : 1)));
+  private shiftVisual(op: '>' | '<', range: OpRange): boolean {
+    const lines = toLinewise(this.text, range);
 
     this.saveUndo();
     let t = this.text;
@@ -1387,10 +1343,9 @@ export class Vim {
     const lastLine = lineIndex(t, lines.end);
 
     for (let i = 0; i < this.count(); i++) {
-      const s = lineStartOf(t, firstLine);
-      const e = lineEnd(t, lineStartOf(t, lastLine));
+      const block = linewiseRange(t, lineStartOf(t, firstLine), lineStartOf(t, lastLine));
 
-      t = shiftLines(t, { start: s, end: e, linewise: true }, op === '>' ? 1 : -1, this.options.tabWidth);
+      t = shiftLines(t, block, op === '>' ? 1 : -1, this.options.tabWidth);
     }
 
     this.text = t;
@@ -1437,12 +1392,10 @@ export class Vim {
     const replaced = range.linewise ? linewiseText(this.text, range) : this.text.slice(range.start, range.end);
     let body = reg.text;
 
-    if (reg.linewise && !range.linewise) {
+    if (range.linewise) {
+      body = body.replace(/\n$/, '');
+    } else if (reg.linewise) {
       body = `\n${body}`;
-    } else if (!reg.linewise && range.linewise) {
-      body = body.replace(/\n$/, '');
-    } else if (reg.linewise && range.linewise) {
-      body = body.replace(/\n$/, '');
     }
 
     if (!this.options.multiline) {
@@ -1474,7 +1427,7 @@ export class Vim {
     this.mode = 'insert';
     const before = opts.before ?? this.snapshot();
 
-    this.cursor = Math.max(0, Math.min(at, this.text.length));
+    this.cursor = clamp(at, 0, this.text.length);
     this.insert = {
       before,
       baseline: this.text,
@@ -1527,7 +1480,7 @@ export class Vim {
       return false;
     }
 
-    return OPEN_PAIRS[prev] === next || (QUOTES.has(prev) && prev === next);
+    return BRACKETS[prev] === next || (QUOTES.has(prev) && prev === next);
   }
 
   private deleteBefore(n: number): void {
@@ -1541,14 +1494,13 @@ export class Vim {
     const text = this.text;
     const c = this.cursor;
 
+    if (ESCAPES.has(key)) {
+      this.endInsert(true);
+
+      return true;
+    }
+
     switch (key) {
-      case '<Esc>':
-      case '<C-[>':
-      case '<C-c>':
-        this.endInsert(true);
-
-        return true;
-
       case '<BS>':
       case '<C-h>':
         if (this.options.autoCloseBrackets && this.betweenPair()) {
@@ -1576,10 +1528,8 @@ export class Vim {
             p--;
           }
 
-          const cls = charClass(text[p - 1]);
-
-          while (p > ls && cls !== 0 && charClass(text[p - 1]) === cls) {
-            p--;
+          if (charClass(text[p - 1]) !== 0) {
+            p = runStart(text, p - 1, false, ls);
           }
         }
 
@@ -1602,7 +1552,7 @@ export class Vim {
           return false;
         }
 
-        this.insertText(`\n${indentOf(text, c).slice(0, c - lineStart(text, c))}`);
+        this.insertText(`\n${indentOf(text, c).slice(0, column(text, c))}`);
 
         return true;
 
@@ -1670,8 +1620,8 @@ export class Vim {
         return;
       }
 
-      if (ch in OPEN_PAIRS && freeAfter) {
-        this.insertText(ch + OPEN_PAIRS[ch]);
+      if (ch in BRACKETS && freeAfter) {
+        this.insertText(ch + BRACKETS[ch]);
         this.cursor--;
 
         return;

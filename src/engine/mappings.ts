@@ -4,10 +4,10 @@ import { type Key, keysToString, parseKeys } from './keynotation';
 export type MapMode = 'n' | 'i' | 'v' | 'o';
 
 export interface Mapping {
-  modes: MapMode[];
-  lhs: Key[];
-  rhs: Key[];
-  noremap: boolean;
+  readonly modes: readonly MapMode[];
+  readonly lhs: readonly Key[];
+  readonly rhs: readonly Key[];
+  readonly noremap: boolean;
 }
 
 export interface ParseError {
@@ -15,7 +15,7 @@ export interface ParseError {
   message: string;
 }
 
-const COMMANDS: Record<string, { modes: MapMode[]; noremap: boolean }> = {
+const COMMANDS: Record<string, { modes: readonly MapMode[]; noremap: boolean }> = {
   map: { modes: ['n', 'v', 'o'], noremap: false },
   noremap: { modes: ['n', 'v', 'o'], noremap: true },
   nmap: { modes: ['n'], noremap: false },
@@ -110,9 +110,8 @@ export function parseMappings(source: string): { mappings: Mapping[]; errors: Pa
 
 /** Render a mapping back to a vimrc line. */
 export function formatMapping(m: Mapping): string {
-  const modes = [...m.modes].sort().join('');
-  const prefix =
-    modes === 'nov' ? '' : modes === 'n' ? 'n' : modes === 'i' ? 'i' : modes === 'v' ? 'v' : modes === 'o' ? 'o' : '';
+  // One mode: nmap, imap... Several (n, v and o): plain map.
+  const prefix = m.modes.length === 1 ? m.modes[0] : '';
   const cmd = `${prefix}${m.noremap ? 'noremap' : 'map'}`;
   const rhs = m.rhs.length === 0 ? '<Nop>' : keysToString(m.rhs);
 
@@ -135,7 +134,7 @@ export type MapAction =
   /** Execute this key without applying mappings to it. */
   | { type: 'literal'; key: Key }
   /** The keys `lhs` matched a mapping: execute its rhs. */
-  | { type: 'mapped'; mapping: Mapping; lhs: Key[] }
+  | { type: 'mapped'; mapping: Mapping; lhs: readonly Key[] }
   /** Keys are held waiting for more input (start the timeout). */
   | { type: 'pending'; keys: Key[] };
 
@@ -146,8 +145,8 @@ export type MapAction =
  */
 export class Mapper {
   private tries = new Map<MapMode, TrieNode>();
-  private held: Key[] = [];
-  private heldMode: MapMode | null = null;
+  /** Keys held as a possible mapping prefix, and the mode they were typed in. */
+  private held: { keys: Key[]; mode: MapMode } | null = null;
 
   constructor(mappings: Mapping[] = []) {
     this.setMappings(mappings);
@@ -191,18 +190,18 @@ export class Mapper {
     }
   }
 
-  hasMappings(mode: MapMode): boolean {
-    return (this.tries.get(mode)?.children.size ?? 0) > 0;
+  /** Does some mapping in `mode` start with `key`? */
+  startsMapping(mode: MapMode, key: Key): boolean {
+    return this.tries.get(mode)?.children.has(key) ?? false;
   }
 
   /** Keys currently held as a possible mapping prefix. */
   get pending(): readonly Key[] {
-    return this.held;
+    return this.held?.keys ?? [];
   }
 
   reset(): void {
-    this.held = [];
-    this.heldMode = null;
+    this.held = null;
   }
 
   private walk(mode: MapMode, keys: readonly Key[]): TrieNode | undefined {
@@ -225,20 +224,14 @@ export class Mapper {
    */
   feed(key: Key, mode: MapMode | null): MapAction[] {
     if (mode === null) {
-      const out = this.heldMode ? this.flush() : [];
-
-      out.push({ type: 'literal', key });
-
-      return out;
+      return [...this.flush(), { type: 'literal', key }];
     }
 
-    if (this.held.length > 0 && this.heldMode !== mode) {
-      const out = this.flush();
-
-      return out.concat(this.feed(key, mode));
+    if (this.held && this.held.mode !== mode) {
+      return [...this.flush(), ...this.feed(key, mode)];
     }
 
-    return this.resolve([...this.held, key], mode, false);
+    return this.resolve([...this.pending, key], mode, false);
   }
 
   /** The timeout fired: resolve whatever is held without waiting further. */
@@ -247,18 +240,11 @@ export class Mapper {
   }
 
   private flush(): MapAction[] {
-    if (this.held.length === 0 || !this.heldMode) {
-      this.reset();
-
-      return [];
-    }
-
-    const keys = this.held;
-    const mode = this.heldMode;
+    const held = this.held;
 
     this.reset();
 
-    return this.resolve(keys, mode, true);
+    return held ? this.resolve(held.keys, held.mode, true) : [];
   }
 
   /**
@@ -273,8 +259,7 @@ export class Mapper {
     const node = this.walk(mode, seq);
 
     if (node && node.children.size > 0 && !final) {
-      this.held = seq;
-      this.heldMode = mode;
+      this.held = { keys: seq, mode };
 
       return [{ type: 'pending', keys: [...seq] }];
     }

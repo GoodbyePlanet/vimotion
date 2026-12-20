@@ -1,5 +1,5 @@
 import { scrollIntoView } from './caret';
-import { type Field, lineHeightOf, readSelection, writeValue } from './field';
+import { type Field, lineHeightOf, readSelection, setData, writeValue } from './field';
 
 export interface FieldSelection {
   start: number;
@@ -46,7 +46,8 @@ export interface FieldAdapter {
 export class TextFieldAdapter implements FieldAdapter {
   readonly multiline: boolean;
   readonly deferred = false;
-  private restoreType: string | null = null;
+  /** An email input we switched to type="text" while it has focus. */
+  private emailInput: HTMLInputElement | null = null;
 
   constructor(readonly el: Field) {
     this.multiline = el.tagName === 'TEXTAREA';
@@ -55,7 +56,7 @@ export class TextFieldAdapter implements FieldAdapter {
   activate(): void {
     // Email inputs have no selection API; edit them as text while focused.
     if (this.el instanceof HTMLInputElement && this.el.type === 'email') {
-      this.restoreType = 'email';
+      this.emailInput = this.el;
       this.el.type = 'text';
     }
   }
@@ -63,9 +64,9 @@ export class TextFieldAdapter implements FieldAdapter {
   deactivate(): void {
     this.setCursorStyle(null);
 
-    if (this.restoreType) {
-      (this.el as HTMLInputElement).type = this.restoreType;
-      this.restoreType = null;
+    if (this.emailInput) {
+      this.emailInput.type = 'email';
+      this.emailInput = null;
     }
   }
 
@@ -92,11 +93,7 @@ export class TextFieldAdapter implements FieldAdapter {
   }
 
   setCursorStyle(style: CursorStyle): void {
-    if (style) {
-      this.el.dataset.vimotionCursor = style;
-    } else {
-      delete this.el.dataset.vimotionCursor;
-    }
+    setData(this.el, 'vimotionCursor', style);
   }
 
   lineHeight(): number {

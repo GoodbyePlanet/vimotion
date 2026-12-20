@@ -38,8 +38,7 @@ export class KeyPipeline {
 
   setMappings(mappings: Mapping[]): void {
     this.mapper.setMappings(mappings);
-    this.heldInserted = [];
-    this.host.clearTimer();
+    this.reset();
   }
 
   reset(): void {
@@ -53,6 +52,15 @@ export class KeyPipeline {
     const held = this.mapper.pending.filter((_, i) => !this.heldInserted[i]);
 
     return keysToDisplay(held) + this.vim.pendingDisplay();
+  }
+
+  /**
+   * Plain typing in Insert mode: the browser inserts this key itself, and no
+   * mapping is held or starts with it. handleKey() would only sync the engine
+   * and answer 'native', so a caller may skip it.
+   */
+  passesThrough(key: Key): boolean {
+    return this.mapper.pending.length === 0 && this.typesNatively(key) && !this.mapper.startsMapping('i', key);
   }
 
   handleKey(key: Key): KeyDecision {

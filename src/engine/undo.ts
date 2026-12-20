@@ -12,9 +12,7 @@ export class UndoStack {
 
   /** Record the state before a change. Clears redo history. */
   push(before: Snapshot): void {
-    const last = this.undoList[this.undoList.length - 1];
-
-    if (last && last.text === before.text) {
+    if (this.undoList.at(-1)?.text === before.text) {
       return;
     }
 
@@ -49,13 +47,5 @@ export class UndoStack {
     this.undoList.push(current);
 
     return next;
-  }
-
-  get canUndo(): boolean {
-    return this.undoList.length > 0;
-  }
-
-  get canRedo(): boolean {
-    return this.redoList.length > 0;
   }
 }
