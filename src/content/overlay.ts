@@ -116,11 +116,21 @@ export class Overlay {
     if (!el) return;
     const r = el.getBoundingClientRect();
     const vh = this.doc.defaultView?.innerHeight ?? 0;
+    const vw = this.doc.defaultView?.innerWidth ?? 0;
+    const width = this.badge.offsetWidth || 60;
+    if (el.isContentEditable) {
+      // Rich text editors usually sit in a composer with toolbar/submit buttons
+      // just below them, so pin the badge inside the field's top-right corner.
+      const top = Math.min(Math.max(0, r.top + GAP), Math.max(0, vh - BADGE_HEIGHT));
+      const left = Math.max(0, Math.min(r.right - width - GAP, vw - width));
+      this.badge.style.top = `${Math.round(top)}px`;
+      this.badge.style.left = `${Math.round(left)}px`;
+      return;
+    }
     let top = r.bottom + GAP;
     if (top + BADGE_HEIGHT > vh) top = r.top - BADGE_HEIGHT - GAP;
     if (top < 0) top = Math.max(0, r.bottom - BADGE_HEIGHT - GAP);
-    const width = this.badge.offsetWidth || 60;
-    const left = Math.max(0, Math.min(r.right - width, (this.doc.defaultView?.innerWidth ?? 0) - width));
+    const left = Math.max(0, Math.min(r.right - width, vw - width));
     this.badge.style.top = `${Math.round(top)}px`;
     this.badge.style.left = `${Math.round(left)}px`;
   }
