@@ -73,11 +73,17 @@ function detach(): void {
   current = null;
 }
 
+// The handlers below ignore events that page scripts dispatch themselves
+// (isTrusted is false). Otherwise a page could send its own field a fake <Esc>
+// then p, and read the user's clipboard out of the field.
+
 function onFocusIn(e: FocusEvent): void {
+  if (!e.isTrusted) return;
   attachTo(eventTarget(e));
 }
 
 function onFocusOut(e: FocusEvent): void {
+  if (!e.isTrusted) return;
   if (current && eventTarget(e) === current.el) {
     // Focus may move inside a shadow root and back; check once it settles.
     queueMicrotask(() => {
@@ -87,7 +93,7 @@ function onFocusOut(e: FocusEvent): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (!active || !current || e.isComposing || e.keyCode === 229) return;
+  if (!e.isTrusted || !active || !current || e.isComposing || e.keyCode === 229) return;
   if (!current.field.contains(eventTarget(e))) return;
   const key = keyFromEvent(e);
   if (!key) return;
@@ -99,22 +105,29 @@ function onKeyDown(e: KeyboardEvent): void {
 }
 
 function onKeyUp(e: KeyboardEvent): void {
-  if (swallowedKeyUps.delete(e.code)) e.stopImmediatePropagation();
+  if (e.isTrusted && swallowedKeyUps.delete(e.code)) e.stopImmediatePropagation();
 }
 
 function onPointerUp(e: Event): void {
-  if (current?.field.contains(eventTarget(e))) {
+  if (e.isTrusted && current?.field.contains(eventTarget(e))) {
     // Let the browser finish updating the selection first.
     setTimeout(() => current?.onPointer(), 0);
   }
 }
 
 function onPaste(e: ClipboardEvent): void {
-  if (!active || !current || !current.field.contains(eventTarget(e))) return;
+  if (!e.isTrusted || !active || !current || !current.field.contains(eventTarget(e))) return;
   if (current.paste(e.clipboardData?.getData('text/plain') ?? '')) {
     e.preventDefault();
     e.stopImmediatePropagation();
   }
+}
+
+/** The user copied or cut: read the clipboard again for p. */
+function onCopyOrCut(e: ClipboardEvent): void {
+  if (!e.isTrusted || !active) return;
+  // The browser writes the clipboard after this event; read it once that is done.
+  setTimeout(() => void refreshClipboard(), 0);
 }
 
 function init(): void {
@@ -123,12 +136,12 @@ function init(): void {
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('mouseup', onPointerUp, true);
-  window.addEventListener('focus', () => {
-    if (active && config.settings.clipboardSync) void refreshClipboard();
+  window.addEventListener('focus', (e) => {
+    if (e.isTrusted && active && config.settings.clipboardSync) void refreshClipboard();
   });
   window.addEventListener('paste', onPaste, true);
-  document.addEventListener('copy', () => setTimeout(() => void refreshClipboard(), 0), true);
-  document.addEventListener('cut', () => setTimeout(() => void refreshClipboard(), 0), true);
+  document.addEventListener('copy', onCopyOrCut, true);
+  document.addEventListener('cut', onCopyOrCut, true);
 
   onSettingsChanged(applySettings);
   void loadSettings().then(applySettings);

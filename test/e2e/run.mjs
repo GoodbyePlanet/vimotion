@@ -211,6 +211,19 @@ await check('Cmd/Ctrl+V in normal mode pastes after the cursor', async () => {
   eq((await sel('text')).value, 'aXYb');
 });
 
+await check('keys sent by page scripts are ignored, so a page cannot paste the clipboard', async () => {
+  await page.evaluate(() => navigator.clipboard.writeText('clipboard text'));
+  await page.fill('#text', 'ab');
+  await page.focus('#area');
+  await page.focus('#text');
+  await page.waitForTimeout(100); // Vimotion reads the clipboard when a field gets focus
+  await page.evaluate(() => {
+    const el = document.getElementById('text');
+    for (const key of ['Escape', 'p']) el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+  eq((await sel('text')).value, 'ab');
+});
+
 await check('shadow DOM input works', async () => {
   await page.locator('#shadow-host input').focus();
   await keys(['Escape', '0', 'd', 'w']);
