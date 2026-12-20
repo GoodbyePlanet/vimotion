@@ -29,7 +29,10 @@ export class Registers {
 
   /** Store text from a yank (kind "yank") or a delete/change (kind "delete"). */
   store(name: string | undefined, reg: Register, kind: 'yank' | 'delete'): void {
-    if (name === '_') return;
+    if (name === '_') {
+      return;
+    }
+
     if (name && /^[A-Z]$/.test(name)) {
       const lower = name.toLowerCase();
       const prev = this.regs.get(lower);
@@ -39,24 +42,46 @@ export class Registers {
             linewise: prev.linewise || reg.linewise,
           }
         : reg;
+
       this.regs.set(lower, merged);
       this.regs.set('"', merged);
+
       return;
     }
-    if (name && /^[a-z]$/.test(name)) this.regs.set(name, reg);
-    if (kind === 'yank' && (!name || name === '"')) this.regs.set('0', reg);
+
+    if (name && /^[a-z]$/.test(name)) {
+      this.regs.set(name, reg);
+    }
+
+    if (kind === 'yank' && (!name || name === '"')) {
+      this.regs.set('0', reg);
+    }
+
     this.regs.set('"', reg);
     const toClipboard = name === '+' || name === '*' || (!name && this.clipboardSync);
-    if (toClipboard) this.writeClipboard(reg);
+
+    if (toClipboard) {
+      this.writeClipboard(reg);
+    }
   }
 
   get(name: string | undefined): Register | undefined {
-    if (name === '_') return undefined;
+    if (name === '_') {
+      return undefined;
+    }
+
     if (name === '+' || name === '*' || ((!name || name === '"') && this.clipboardSync)) {
       const fromClip = this.readClipboard();
-      if (fromClip) return fromClip;
+
+      if (fromClip) {
+        return fromClip;
+      }
     }
-    if (name === '+' || name === '*') return this.regs.get('+');
+
+    if (name === '+' || name === '*') {
+      return this.regs.get('+');
+    }
+
     return this.regs.get(name ? name.toLowerCase() : '"');
   }
 
@@ -68,8 +93,15 @@ export class Registers {
 
   private readClipboard(): Register | undefined {
     const text = this.clipboard?.read();
-    if (text === null || text === undefined || text === '') return undefined;
-    if (text === this.lastWritten) return this.regs.get('+') ?? { text, linewise: false };
+
+    if (text === null || text === undefined || text === '') {
+      return undefined;
+    }
+
+    if (text === this.lastWritten) {
+      return this.regs.get('+') ?? { text, linewise: false };
+    }
+
     // Something else put this on the clipboard: treat a trailing newline as linewise.
     return { text, linewise: text.endsWith('\n') };
   }

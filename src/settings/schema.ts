@@ -49,7 +49,11 @@ export const DEFAULTS: Settings = {
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
-  if (!Number.isFinite(n)) return fallback;
+
+  if (!Number.isFinite(n)) {
+    return fallback;
+  }
+
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
@@ -64,6 +68,7 @@ function str(v: unknown, fallback: string): string {
 /** Fill in defaults and clamp anything out of range. */
 export function normalize(raw: unknown): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+
   return {
     enabled: bool(r.enabled, DEFAULTS.enabled),
     startMode: r.startMode === 'normal' || r.startMode === 'insert' ? r.startMode : DEFAULTS.startMode,
@@ -86,6 +91,7 @@ function globToRegExp(glob: string): RegExp {
     .split('*')
     .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
     .join('.*');
+
   return new RegExp(`^${body}$`, 'i');
 }
 
@@ -97,14 +103,22 @@ function globToRegExp(glob: string): RegExp {
 export function isExcluded(location: { hostname: string; pathname: string }, patterns: string): boolean {
   const host = location.hostname;
   const hostPath = host + location.pathname;
+
   return patterns
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('#'))
     .some((raw) => {
       const p = raw.replace(/^[a-z]+:\/\//i, '');
-      if (p.includes('/')) return globToRegExp(p).test(hostPath);
-      if (globToRegExp(p).test(host)) return true;
+
+      if (p.includes('/')) {
+        return globToRegExp(p).test(hostPath);
+      }
+
+      if (globToRegExp(p).test(host)) {
+        return true;
+      }
+
       return p.startsWith('*.') && globToRegExp(p.slice(2)).test(host);
     });
 }

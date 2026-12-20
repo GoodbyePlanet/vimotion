@@ -55,6 +55,7 @@ export class Overlay {
     this.host = doc.createElement('vimotion-ui');
     const root = this.host.attachShadow({ mode: 'closed' });
     const style = doc.createElement('style');
+
     style.textContent = STYLE;
     this.badge = doc.createElement('div');
     this.badge.className = 'badge';
@@ -67,6 +68,7 @@ export class Overlay {
     root.append(style, this.badge);
 
     const reposition = () => this.schedulePosition();
+
     doc.defaultView?.addEventListener('scroll', reposition, true);
     doc.defaultView?.addEventListener('resize', reposition);
   }
@@ -75,7 +77,10 @@ export class Overlay {
     this.target = el;
     // A modal <dialog> sits in the top layer; put the badge inside it to stay visible.
     const parent = el.closest('dialog[open]') ?? this.doc.documentElement;
-    if (this.host.parentNode !== parent) parent.appendChild(this.host);
+
+    if (this.host.parentNode !== parent) {
+      parent.appendChild(this.host);
+    }
   }
 
   detach(): void {
@@ -86,8 +91,10 @@ export class Overlay {
   update(mode: Mode, pending: string, visible: boolean): void {
     if (!this.target || !visible) {
       this.badge.classList.remove('show');
+
       return;
     }
+
     this.badge.dataset.mode = mode;
     this.modeEl.textContent = mode === 'cmdline' ? '' : LABELS[mode];
     this.pendingEl.textContent = pending;
@@ -104,7 +111,10 @@ export class Overlay {
   }
 
   private schedulePosition(): void {
-    if (!this.target || this.frame) return;
+    if (!this.target || this.frame) {
+      return;
+    }
+
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.position();
@@ -113,24 +123,40 @@ export class Overlay {
 
   private position(): void {
     const el = this.target;
-    if (!el) return;
+
+    if (!el) {
+      return;
+    }
+
     const r = el.getBoundingClientRect();
     const vh = this.doc.defaultView?.innerHeight ?? 0;
     const vw = this.doc.defaultView?.innerWidth ?? 0;
     const width = this.badge.offsetWidth || 60;
+
     if (el.isContentEditable) {
       // Rich text editors usually sit in a composer with toolbar/submit buttons
       // just below them, so pin the badge inside the field's top-right corner.
       const top = Math.min(Math.max(0, r.top + GAP), Math.max(0, vh - BADGE_HEIGHT));
       const left = Math.max(0, Math.min(r.right - width - GAP, vw - width));
+
       this.badge.style.top = `${Math.round(top)}px`;
       this.badge.style.left = `${Math.round(left)}px`;
+
       return;
     }
+
     let top = r.bottom + GAP;
-    if (top + BADGE_HEIGHT > vh) top = r.top - BADGE_HEIGHT - GAP;
-    if (top < 0) top = Math.max(0, r.bottom - BADGE_HEIGHT - GAP);
+
+    if (top + BADGE_HEIGHT > vh) {
+      top = r.top - BADGE_HEIGHT - GAP;
+    }
+
+    if (top < 0) {
+      top = Math.max(0, r.bottom - BADGE_HEIGHT - GAP);
+    }
+
     const left = Math.max(0, Math.min(r.right - width, vw - width));
+
     this.badge.style.top = `${Math.round(top)}px`;
     this.badge.style.left = `${Math.round(left)}px`;
   }

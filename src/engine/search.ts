@@ -11,24 +11,38 @@ export interface SearchQuery {
 /** Smartcase: ignore case unless the pattern has an uppercase letter. */
 export function makeQuery(pattern: string, forward: boolean, wholeWord = false): SearchQuery {
   const ignoreCase = !wholeWord && pattern === pattern.toLowerCase();
+
   return { pattern, forward, wholeWord, ignoreCase };
 }
 
 function matchesAt(text: string, hay: string, q: SearchQuery, needle: string, i: number): boolean {
-  if (hay.startsWith(needle, i) === false) return false;
-  if (!q.wholeWord) return true;
+  if (hay.startsWith(needle, i) === false) {
+    return false;
+  }
+
+  if (!q.wholeWord) {
+    return true;
+  }
+
   return !isWordChar(text[i - 1]) && !isWordChar(text[i + needle.length]);
 }
 
 /** All match offsets, in order. */
 export function findAll(text: string, q: SearchQuery): number[] {
-  if (!q.pattern) return [];
+  if (!q.pattern) {
+    return [];
+  }
+
   const hay = q.ignoreCase ? text.toLowerCase() : text;
   const needle = q.ignoreCase ? q.pattern.toLowerCase() : q.pattern;
   const out: number[] = [];
+
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    if (matchesAt(text, hay, q, needle, i)) out.push(i);
+    if (matchesAt(text, hay, q, needle, i)) {
+      out.push(i);
+    }
   }
+
   return out;
 }
 
@@ -43,15 +57,25 @@ export function searchFrom(
   reverse = false,
 ): { pos: number; wrapped: boolean } | null {
   const matches = findAll(text, q);
-  if (matches.length === 0) return null;
+
+  if (matches.length === 0) {
+    return null;
+  }
+
   const forward = q.forward !== reverse;
+
   if (forward) {
     const next = matches.find((m) => m > from);
+
     return next !== undefined ? { pos: next, wrapped: false } : { pos: matches[0], wrapped: true };
   }
+
   for (let i = matches.length - 1; i >= 0; i--) {
-    if (matches[i] < from) return { pos: matches[i], wrapped: false };
+    if (matches[i] < from) {
+      return { pos: matches[i], wrapped: false };
+    }
   }
+
   return { pos: matches[matches.length - 1], wrapped: true };
 }
 
@@ -59,11 +83,26 @@ export function searchFrom(
 export function wordUnderCursor(text: string, cursor: number): { word: string; start: number } | null {
   const end = lineEnd(text, cursor);
   let p = cursor;
-  while (p < end && !isWordChar(text[p])) p++;
-  if (p >= end) return null;
+
+  while (p < end && !isWordChar(text[p])) {
+    p++;
+  }
+
+  if (p >= end) {
+    return null;
+  }
+
   let s = p;
-  while (s > 0 && isWordChar(text[s - 1])) s--;
+
+  while (s > 0 && isWordChar(text[s - 1])) {
+    s--;
+  }
+
   let e = p;
-  while (e < text.length && isWordChar(text[e])) e++;
+
+  while (e < text.length && isWordChar(text[e])) {
+    e++;
+  }
+
   return { word: text.slice(s, e), start: s };
 }

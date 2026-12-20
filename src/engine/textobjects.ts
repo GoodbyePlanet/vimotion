@@ -15,17 +15,30 @@ function wordObject(big: boolean): TextObjectFn {
   return (text, cursor, count, around) => {
     const ls = lineStart(text, cursor);
     const le = lineEnd(text, cursor);
-    if (le === ls) return null;
+
+    if (le === ls) {
+      return null;
+    }
+
     const pos = Math.min(cursor, le - 1);
 
     const runEnd = (p: number): number => {
       const cls = charClass(text[p], big);
-      while (p < le && charClass(text[p], big) === cls) p++;
+
+      while (p < le && charClass(text[p], big) === cls) {
+        p++;
+      }
+
       return p;
     };
+
     const runStart = (p: number): number => {
       const cls = charClass(text[p], big);
-      while (p > ls && charClass(text[p - 1], big) === cls) p--;
+
+      while (p > ls && charClass(text[p - 1], big) === cls) {
+        p--;
+      }
+
       return p;
     };
 
@@ -35,24 +48,47 @@ function wordObject(big: boolean): TextObjectFn {
 
     if (!around) {
       // Each extra count adds the next run, alternating word and whitespace.
-      for (let i = 1; i < count && end < le; i++) end = runEnd(end);
+      for (let i = 1; i < count && end < le; i++) {
+        end = runEnd(end);
+      }
+
       return { start, end };
     }
 
     // "aw" on whitespace: the whitespace plus the following word.
-    if (startedOnSpace && end < le) end = runEnd(end);
-    for (let i = 1; i < count; i++) {
-      while (end < le && isBlank(text[end])) end++;
-      if (end < le) end = runEnd(end);
+    if (startedOnSpace && end < le) {
+      end = runEnd(end);
     }
-    if (startedOnSpace) return { start, end };
-    // Include trailing whitespace, or leading whitespace if there is none.
-    if (end < le && isBlank(text[end])) {
-      while (end < le && isBlank(text[end])) end++;
+
+    for (let i = 1; i < count; i++) {
+      while (end < le && isBlank(text[end])) {
+        end++;
+      }
+
+      if (end < le) {
+        end = runEnd(end);
+      }
+    }
+
+    if (startedOnSpace) {
       return { start, end };
     }
+
+    // Include trailing whitespace, or leading whitespace if there is none.
+    if (end < le && isBlank(text[end])) {
+      while (end < le && isBlank(text[end])) {
+        end++;
+      }
+
+      return { start, end };
+    }
+
     let s = start;
-    while (s > ls && isBlank(text[s - 1])) s--;
+
+    while (s > ls && isBlank(text[s - 1])) {
+      s--;
+    }
+
     return { start: s, end };
   };
 }
@@ -61,45 +97,69 @@ function wordObject(big: boolean): TextObjectFn {
 
 function findEnclosingOpen(text: string, from: number, open: string, close: string): number {
   let depth = 0;
+
   for (let q = from; q >= 0; q--) {
-    if (text[q] === close) depth++;
-    else if (text[q] === open) {
-      if (depth === 0) return q;
+    if (text[q] === close) {
+      depth++;
+    } else if (text[q] === open) {
+      if (depth === 0) {
+        return q;
+      }
+
       depth--;
     }
   }
+
   return -1;
 }
 
 function bracketObject(open: string, close: string): TextObjectFn {
   return (text, cursor, count, around) => {
     let openPos: number;
-    if (text[cursor] === open) openPos = cursor;
-    else if (text[cursor] === close) openPos = findEnclosingOpen(text, cursor - 1, open, close);
-    else openPos = findEnclosingOpen(text, cursor, open, close);
+
+    if (text[cursor] === open) {
+      openPos = cursor;
+    } else if (text[cursor] === close) {
+      openPos = findEnclosingOpen(text, cursor - 1, open, close);
+    } else {
+      openPos = findEnclosingOpen(text, cursor, open, close);
+    }
+
     for (let n = 1; n < count && openPos >= 0; n++) {
       openPos = findEnclosingOpen(text, openPos - 1, open, close);
     }
-    if (openPos < 0) return null;
+
+    if (openPos < 0) {
+      return null;
+    }
 
     // Find the matching close.
     let depth = 0;
     let closePos = -1;
+
     for (let q = openPos; q < text.length; q++) {
-      if (text[q] === open) depth++;
-      else if (text[q] === close && --depth === 0) {
+      if (text[q] === open) {
+        depth++;
+      } else if (text[q] === close && --depth === 0) {
         closePos = q;
         break;
       }
     }
-    if (closePos < 0) return null;
 
-    if (around) return { start: openPos, end: closePos + 1 };
+    if (closePos < 0) {
+      return null;
+    }
+
+    if (around) {
+      return { start: openPos, end: closePos + 1 };
+    }
+
     const start = openPos + 1;
     const end = closePos;
     // Like Vim: "i{" on a block whose braces sit on their own lines selects
     // the lines in between, linewise.
     const closeLineStart = lineStart(text, end);
+
     if (
       text[start] === '\n' &&
       closeLineStart > start + 1 &&
@@ -107,6 +167,7 @@ function bracketObject(open: string, close: string): TextObjectFn {
     ) {
       return { start: start + 1, end: closeLineStart - 1, linewise: true };
     }
+
     return { start, end };
   };
 }
@@ -118,12 +179,17 @@ function quoteObject(q: string): TextObjectFn {
     const ls = lineStart(text, cursor);
     const le = lineEnd(text, cursor);
     const quotes: number[] = [];
+
     for (let p = ls; p < le; p++) {
-      if (text[p] === q && text[p - 1] !== '\\') quotes.push(p);
+      if (text[p] === q && text[p - 1] !== '\\') {
+        quotes.push(p);
+      }
     }
+
     let open = -1;
     let close = -1;
     const at = quotes.indexOf(cursor);
+
     if (at >= 0) {
       // On a quote: pair it with its neighbour (quotes pair up left to right).
       if (at % 2 === 0) {
@@ -136,6 +202,7 @@ function quoteObject(q: string): TextObjectFn {
     } else {
       const before = quotes.filter((p) => p < cursor);
       const after = quotes.filter((p) => p > cursor);
+
       if (before.length % 2 === 1 && after.length > 0) {
         open = before[before.length - 1];
         close = after[0];
@@ -145,15 +212,28 @@ function quoteObject(q: string): TextObjectFn {
         close = after[1];
       }
     }
-    if (open < 0 || close < 0) return null;
-    if (!around) return { start: open + 1, end: close };
+
+    if (open < 0 || close < 0) {
+      return null;
+    }
+
+    if (!around) {
+      return { start: open + 1, end: close };
+    }
+
     let start = open;
     let end = close + 1;
+
     if (end < le && isBlank(text[end])) {
-      while (end < le && isBlank(text[end])) end++;
+      while (end < le && isBlank(text[end])) {
+        end++;
+      }
     } else {
-      while (start > ls && isBlank(text[start - 1])) start--;
+      while (start > ls && isBlank(text[start - 1])) {
+        start--;
+      }
     }
+
     return { start, end };
   };
 }
@@ -164,27 +244,52 @@ const paragraphObject: TextObjectFn = (text, cursor, count, around) => {
   const lines = text.split('\n');
   const starts: number[] = [];
   let off = 0;
+
   for (const l of lines) {
     starts.push(off);
     off += l.length + 1;
   }
+
   let idx = 0;
-  while (idx + 1 < starts.length && starts[idx + 1] <= cursor) idx++;
+
+  while (idx + 1 < starts.length && starts[idx + 1] <= cursor) {
+    idx++;
+  }
+
   const blank = (i: number) => lines[i].trim() === '';
   const kind = blank(idx);
   let first = idx;
-  while (first > 0 && blank(first - 1) === kind) first--;
+
+  while (first > 0 && blank(first - 1) === kind) {
+    first--;
+  }
+
   let last = idx;
+
   for (let n = 0; n < count; n++) {
-    if (n > 0) last++;
-    if (last >= lines.length) break;
+    if (n > 0) {
+      last++;
+    }
+
+    if (last >= lines.length) {
+      break;
+    }
+
     const k = blank(last);
-    while (last + 1 < lines.length && blank(last + 1) === k) last++;
+
+    while (last + 1 < lines.length && blank(last + 1) === k) {
+      last++;
+    }
   }
+
   if (around) {
-    while (last + 1 < lines.length && blank(last + 1) && !kind) last++;
+    while (last + 1 < lines.length && blank(last + 1) && !kind) {
+      last++;
+    }
   }
+
   last = Math.min(last, lines.length - 1);
+
   return { start: starts[first], end: starts[last] + lines[last].length, linewise: true };
 };
 

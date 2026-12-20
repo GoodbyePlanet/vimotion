@@ -62,6 +62,7 @@ export class TextFieldAdapter implements FieldAdapter {
 
   deactivate(): void {
     this.setCursorStyle(null);
+
     if (this.restoreType) {
       (this.el as HTMLInputElement).type = this.restoreType;
       this.restoreType = null;
@@ -77,17 +78,25 @@ export class TextFieldAdapter implements FieldAdapter {
   }
 
   write(next: string): void {
-    if (this.el.value !== next) writeValue(this.el, next);
+    if (this.el.value !== next) {
+      writeValue(this.el, next);
+    }
   }
 
   select(start: number, end: number, dir: SelectionDirection): void {
     const el = this.el;
-    if (el.selectionStart !== start || el.selectionEnd !== end) el.setSelectionRange(start, end, dir);
+
+    if (el.selectionStart !== start || el.selectionEnd !== end) {
+      el.setSelectionRange(start, end, dir);
+    }
   }
 
   setCursorStyle(style: CursorStyle): void {
-    if (style) this.el.dataset.vimotionCursor = style;
-    else delete this.el.dataset.vimotionCursor;
+    if (style) {
+      this.el.dataset.vimotionCursor = style;
+    } else {
+      delete this.el.dataset.vimotionCursor;
+    }
   }
 
   lineHeight(): number {

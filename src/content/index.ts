@@ -27,17 +27,33 @@ function applySettings(s: Settings): void {
   config.version++;
   registers.clipboardSync = s.clipboardSync;
   const wasActive = active;
+
   active = s.enabled && !isExcluded(location, s.excludedSites);
   richText = s.richText && !isExcluded(location, s.richTextExcludedSites);
-  if (wasActive && !active) detach();
-  if (current && current.field instanceof ContentEditableAdapter && !richText) detach();
-  if (active && !current) attachTo(deepActiveElement());
+
+  if (wasActive && !active) {
+    detach();
+  }
+
+  if (current && current.field instanceof ContentEditableAdapter && !richText) {
+    detach();
+  }
+
+  if (active && !current) {
+    attachTo(deepActiveElement());
+  }
 }
 
 /** The element Vimotion should drive for this focus target, if any. */
 function fieldFor(target: unknown): HTMLElement | null {
-  if (isEditableField(target)) return target;
-  if (richText && target instanceof Element) return editingHost(target);
+  if (isEditableField(target)) {
+    return target;
+  }
+
+  if (richText && target instanceof Element) {
+    return editingHost(target);
+  }
+
   return null;
 }
 
@@ -47,25 +63,42 @@ function adapterFor(el: HTMLElement): FieldAdapter {
 
 function controllerFor(el: HTMLElement): Controller {
   let c = controllers.get(el);
+
   if (!c) {
     overlay ??= new Overlay(document);
     c = new Controller(adapterFor(el), config, overlay, registers, (mode) => {
-      if (mode === 'normal' && config.settings.clipboardSync) void refreshClipboard();
+      if (mode === 'normal' && config.settings.clipboardSync) {
+        void refreshClipboard();
+      }
     });
     controllers.set(el, c);
   }
+
   return c;
 }
 
 function attachTo(target: unknown): void {
-  if (!active) return;
+  if (!active) {
+    return;
+  }
+
   const el = fieldFor(target);
-  if (!el) return;
-  if (current?.el === el) return;
+
+  if (!el) {
+    return;
+  }
+
+  if (current?.el === el) {
+    return;
+  }
+
   detach();
   current = controllerFor(el);
   current.activate();
-  if (config.settings.clipboardSync) void refreshClipboard();
+
+  if (config.settings.clipboardSync) {
+    void refreshClipboard();
+  }
 }
 
 function detach(): void {
@@ -78,25 +111,43 @@ function detach(): void {
 // then p, and read the user's clipboard out of the field.
 
 function onFocusIn(e: FocusEvent): void {
-  if (!e.isTrusted) return;
+  if (!e.isTrusted) {
+    return;
+  }
+
   attachTo(eventTarget(e));
 }
 
 function onFocusOut(e: FocusEvent): void {
-  if (!e.isTrusted) return;
+  if (!e.isTrusted) {
+    return;
+  }
+
   if (current && eventTarget(e) === current.el) {
     // Focus may move inside a shadow root and back; check once it settles.
     queueMicrotask(() => {
-      if (current && deepActiveElement() !== current.el) detach();
+      if (current && deepActiveElement() !== current.el) {
+        detach();
+      }
     });
   }
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (!e.isTrusted || !active || !current || e.isComposing || e.keyCode === 229) return;
-  if (!current.field.contains(eventTarget(e))) return;
+  if (!e.isTrusted || !active || !current || e.isComposing || e.keyCode === 229) {
+    return;
+  }
+
+  if (!current.field.contains(eventTarget(e))) {
+    return;
+  }
+
   const key = keyFromEvent(e);
-  if (!key) return;
+
+  if (!key) {
+    return;
+  }
+
   if (current.handleKey(key) === 'consumed') {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -105,7 +156,9 @@ function onKeyDown(e: KeyboardEvent): void {
 }
 
 function onKeyUp(e: KeyboardEvent): void {
-  if (e.isTrusted && swallowedKeyUps.delete(e.code)) e.stopImmediatePropagation();
+  if (e.isTrusted && swallowedKeyUps.delete(e.code)) {
+    e.stopImmediatePropagation();
+  }
 }
 
 function onPointerUp(e: Event): void {
@@ -116,7 +169,10 @@ function onPointerUp(e: Event): void {
 }
 
 function onPaste(e: ClipboardEvent): void {
-  if (!e.isTrusted || !active || !current || !current.field.contains(eventTarget(e))) return;
+  if (!e.isTrusted || !active || !current || !current.field.contains(eventTarget(e))) {
+    return;
+  }
+
   if (current.paste(e.clipboardData?.getData('text/plain') ?? '')) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -125,7 +181,10 @@ function onPaste(e: ClipboardEvent): void {
 
 /** The user copied or cut: read the clipboard again for p. */
 function onCopyOrCut(e: ClipboardEvent): void {
-  if (!e.isTrusted || !active) return;
+  if (!e.isTrusted || !active) {
+    return;
+  }
+
   // The browser writes the clipboard after this event; read it once that is done.
   setTimeout(() => void refreshClipboard(), 0);
 }
@@ -137,7 +196,9 @@ function init(): void {
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('mouseup', onPointerUp, true);
   window.addEventListener('focus', (e) => {
-    if (e.isTrusted && active && config.settings.clipboardSync) void refreshClipboard();
+    if (e.isTrusted && active && config.settings.clipboardSync) {
+      void refreshClipboard();
+    }
   });
   window.addEventListener('paste', onPaste, true);
   document.addEventListener('copy', onCopyOrCut, true);

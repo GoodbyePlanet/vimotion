@@ -19,6 +19,7 @@ const lexical = createEditor({
     throw e;
   },
 });
+
 lexical.setRootElement(document.getElementById('lexical'));
 mergeRegister(registerRichText(lexical), registerHistory(lexical, createEmptyHistoryState(), 300));
 
@@ -26,12 +27,19 @@ function lexicalSet(lines: string[]): void {
   lexical.update(
     () => {
       const root = $getRoot();
+
       root.clear();
+
       for (const line of lines) {
         const p = $createParagraphNode();
-        if (line) p.append($createTextNode(line));
+
+        if (line) {
+          p.append($createTextNode(line));
+        }
+
         root.append(p);
       }
+
       // Without a selection, Lexical blurs its root on the next commit.
       (root.getFirstChildOrThrow() as ParagraphNode).selectEnd();
     },
@@ -41,20 +49,29 @@ function lexicalSet(lines: string[]): void {
 
 const pmHost = document.getElementById('prosemirror') as HTMLElement;
 let pm: EditorView;
+
 function pmSet(lines: string[]): void {
   const src = document.createElement('div');
+
   for (const line of lines) {
     const p = document.createElement('p');
+
     p.textContent = line;
     src.append(p);
   }
+
   const state = EditorState.create({
     doc: PMParser.fromSchema(schema).parse(src),
     plugins: [history(), keymap(baseKeymap)],
   });
-  if (pm) pm.updateState(state);
-  else pm = new EditorView(pmHost, { state });
+
+  if (pm) {
+    pm.updateState(state);
+  } else {
+    pm = new EditorView(pmHost, { state });
+  }
 }
+
 pmSet(['']);
 
 declare global {
@@ -74,7 +91,9 @@ window.__editors = {
     set: pmSet,
     text: () => {
       const lines: string[] = [];
+
       pm.state.doc.forEach((block) => lines.push(block.textContent));
+
       return lines.join('\n');
     },
     root: () => pm.dom as HTMLElement,

@@ -66,6 +66,7 @@ describe('yank and put', () => {
   });
   test('yank reports a highlight range', () => {
     const { vim } = run('foo |bar baz', 'yiw');
+
     expect(vim.takeEffects().yank).toEqual({ start: 4, end: 7 });
   });
   test('yank moves cursor to start of range', () => {

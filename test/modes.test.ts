@@ -3,6 +3,7 @@ import { run, setup, show, type } from './helpers';
 describe('insert mode', () => {
   test('i inserts before cursor, Esc steps back', () => {
     const r = run('a|bc', 'iXY<Esc>');
+
     expect(r.out).toBe('aX|Ybc');
     expect(r.mode).toBe('normal');
   });
@@ -18,24 +19,30 @@ describe('insert mode', () => {
 
 describe('auto-close brackets', () => {
   const opts = { autoCloseBrackets: true };
+
   test('( inserts a pair', () => {
     const vim = type(setup('|', opts), 'i(');
+
     expect(show(vim)).toBe('(|)');
   });
   test('typing the closer skips over it', () => {
     const vim = type(setup('|', opts), 'i(a)');
+
     expect(show(vim)).toBe('(a)|');
   });
   test('backspace between a pair deletes both', () => {
     const vim = type(setup('|', opts), 'i(<BS>');
+
     expect(show(vim)).toBe('|');
   });
   test('quotes do not pair inside words', () => {
     const vim = type(setup('don|', opts), "a'");
+
     expect(show(vim)).toBe("don'|");
   });
   test('quotes pair after a space', () => {
     const vim = type(setup('x |', opts), 'a"');
+
     expect(show(vim)).toBe('x "|"');
   });
 });
@@ -53,11 +60,13 @@ describe('visual mode', () => {
   test('p replaces the selection', () => expect(run('|foo bar', 'yiwwviwp').out).toBe('foo fo|o'));
   test('Esc leaves visual', () => {
     const r = run('|abc', 'vl<Esc>');
+
     expect(r.mode).toBe('normal');
     expect(r.out).toBe('a|bc');
   });
   test('selection range', () => {
     const vim = run('a|bcd', 'vl').vim;
+
     expect(vim.visualRange()).toEqual({ start: 1, end: 3, linewise: false });
   });
 });
@@ -76,16 +85,19 @@ describe('search', () => {
   test('d/ deletes up to the match', () => expect(run('|abc def', 'd/de<CR>').out).toBe('|def'));
   test('not found reports a message', () => {
     const { vim, out } = run('|abc', '/zz<CR>');
+
     expect(out).toBe('|abc');
     expect(vim.takeEffects().message).toBe('Pattern not found: zz');
   });
   test('Esc cancels the search line', () => {
     const r = run('|abc', '/b<Esc>');
+
     expect(r.mode).toBe('normal');
     expect(r.out).toBe('|abc');
   });
   test('pending display shows the search line', () => {
     const vim = type(setup('|abc'), '/ab');
+
     expect(vim.pendingDisplay()).toBe('/ab');
   });
 });
@@ -114,22 +126,26 @@ describe('dot repeat', () => {
 describe('browser paste', () => {
   test('normal mode puts after the cursor', () => {
     const vim = setup('a|bc');
+
     vim.pasteText('XY');
     expect(show(vim)).toBe('abX|Yc');
   });
   test('visual mode replaces the selection', () => {
     const vim = type(setup('|abcd'), 'vl');
+
     vim.pasteText('X');
     expect(show(vim)).toBe('|Xcd');
     expect(vim.mode).toBe('normal');
   });
   test('single-line fields flatten newlines', () => {
     const vim = setup('|a', { multiline: false });
+
     vim.pasteText('x\ny');
     expect(vim.text).toBe('ax y');
   });
   test('paste is one undo step', () => {
     const vim = setup('|a');
+
     vim.pasteText('bc');
     vim.feed('u');
     expect(show(vim)).toBe('|a');
@@ -139,10 +155,12 @@ describe('browser paste', () => {
 describe('escape passthrough', () => {
   test('Esc with nothing pending is not handled', () => {
     const vim = setup('|abc');
+
     expect(vim.feed('<Esc>')).toBe(false);
   });
   test('Esc cancels a pending operator', () => {
     const vim = setup('|abc');
+
     vim.feed('d');
     expect(vim.feed('<Esc>')).toBe(true);
     expect(vim.pendingDisplay()).toBe('');

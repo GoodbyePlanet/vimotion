@@ -11,6 +11,7 @@ export interface OpRange {
 export function linewiseRange(text: string, a: number, b: number): OpRange {
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
+
   return { start: lineStart(text, lo), end: lineEnd(text, hi), linewise: true };
 }
 
@@ -18,6 +19,7 @@ export function linewiseRange(text: string, a: number, b: number): OpRange {
 export function linesRange(text: string, cursor: number, count: number): OpRange {
   const first = lineIndex(text, cursor);
   const lastStart = lineStartOf(text, first + count - 1);
+
   return { start: lineStart(text, cursor), end: lineEnd(text, lastStart), linewise: true };
 }
 
@@ -33,19 +35,28 @@ export function linewiseText(text: string, r: OpRange): string {
 export function deleteLines(text: string, r: OpRange): { text: string; cursor: number } {
   let from = r.start;
   let to = r.end;
-  if (to < text.length) to += 1; // eat the trailing newline
-  else if (from > 0) from -= 1; // last line: eat the preceding newline instead
+
+  if (to < text.length) {
+    to += 1; // eat the trailing newline
+  } else if (from > 0) {
+    from -= 1; // last line: eat the preceding newline instead
+  }
+
   const next = text.slice(0, from) + text.slice(to);
   const at = Math.min(from === r.start ? from : lineStart(next, from), next.length);
+
   return { text: next, cursor: firstNonBlank(next, at) };
 }
 
 export function toggleCase(s: string): string {
   let out = '';
+
   for (const ch of s) {
     const up = ch.toUpperCase();
+
     out += ch === up ? ch.toLowerCase() : up;
   }
+
   return out;
 }
 
@@ -56,16 +67,22 @@ export function shiftLines(text: string, r: OpRange, dir: 1 | -1, width: number)
   const shifted = block
     .split('\n')
     .map((line) => {
-      if (dir === 1) return line === '' ? line : pad + line;
+      if (dir === 1) {
+        return line === '' ? line : pad + line;
+      }
+
       let i = 0;
       let col = 0;
+
       while (i < line.length && isBlank(line[i]) && col < width) {
         col += line[i] === '\t' ? width : 1;
         i++;
       }
+
       return line.slice(i);
     })
     .join('\n');
+
   return text.slice(0, r.start) + shifted + text.slice(r.end);
 }
 
@@ -79,17 +96,34 @@ export function joinLines(
   const joins = Math.max(1, count - 1);
   let t = text;
   let at = cursor;
+
   for (let i = 0; i < joins; i++) {
     const nl = lineEnd(t, at);
-    if (nl >= t.length) return i === 0 ? null : { text: t, cursor: at };
+
+    if (nl >= t.length) {
+      return i === 0 ? null : { text: t, cursor: at };
+    }
+
     let next = nl + 1;
-    while (next < t.length && isBlank(t[next])) next++;
+
+    while (next < t.length && isBlank(t[next])) {
+      next++;
+    }
+
     let left = nl;
-    if (insertSpace) while (left > lineStart(t, nl) && isBlank(t[left - 1])) left--;
+
+    if (insertSpace) {
+      while (left > lineStart(t, nl) && isBlank(t[left - 1])) {
+        left--;
+      }
+    }
+
     const nextChar = t[next];
     const sep = !insertSpace || nextChar === undefined || nextChar === '\n' || nextChar === ')' || left === lineStart(t, nl) ? '' : ' ';
+
     t = t.slice(0, left) + sep + t.slice(next);
     at = left;
   }
+
   return { text: t, cursor: at };
 }

@@ -6,10 +6,20 @@ const INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password'
 
 /** Text inputs and textareas the user can edit. */
 export function isEditableField(el: unknown): el is Field {
-  if (!el || typeof el !== 'object' || !('tagName' in el)) return false;
+  if (!el || typeof el !== 'object' || !('tagName' in el)) {
+    return false;
+  }
+
   const node = el as Field;
-  if (node.disabled || node.readOnly) return false;
-  if (node.tagName === 'TEXTAREA') return true;
+
+  if (node.disabled || node.readOnly) {
+    return false;
+  }
+
+  if (node.tagName === 'TEXTAREA') {
+    return true;
+  }
+
   return node.tagName === 'INPUT' && INPUT_TYPES.has((node as HTMLInputElement).type);
 }
 
@@ -21,7 +31,11 @@ export function eventTarget(e: Event): EventTarget | null {
 /** The focused element, looking inside shadow roots. */
 export function deepActiveElement(doc: Document = document): Element | null {
   let el: Element | null = doc.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+
+  while (el?.shadowRoot?.activeElement) {
+    el = el.shadowRoot.activeElement;
+  }
+
   return el;
 }
 
@@ -29,6 +43,7 @@ export function readSelection(el: Field): { start: number; end: number; backward
   const len = el.value.length;
   const start = el.selectionStart ?? len;
   const end = el.selectionEnd ?? start;
+
   return { start, end, backward: el.selectionDirection === 'backward' };
 }
 
@@ -39,30 +54,46 @@ export function readSelection(el: Field): { start: number; end: number; backward
  */
 export function writeValue(el: Field, next: string): void {
   const d = diffText(el.value, next);
-  if (!d) return;
+
+  if (!d) {
+    return;
+  }
+
   const end = d.start + d.removed.length;
   let ok = false;
+
   try {
     el.setSelectionRange(d.start, end);
     const doc = el.ownerDocument;
+
     ok = d.inserted ? doc.execCommand('insertText', false, d.inserted) : doc.execCommand('delete', false);
   } catch {
     ok = false;
   }
-  if (ok && el.value === next) return;
+
+  if (ok && el.value === next) {
+    return;
+  }
+
   if (!ok) {
     el.setRangeText(d.inserted, d.start, end, 'end');
   } else {
     // A page handler changed the edit; force the value through the native setter.
     const proto = Object.getPrototypeOf(el) as object;
+
     Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, next);
   }
+
   el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: d.inserted }));
 }
 
 export function lineHeightOf(el: Element): number {
   const cs = getComputedStyle(el);
   const lh = parseFloat(cs.lineHeight);
-  if (Number.isFinite(lh)) return lh;
+
+  if (Number.isFinite(lh)) {
+    return lh;
+  }
+
   return (parseFloat(cs.fontSize) || 16) * 1.2;
 }
