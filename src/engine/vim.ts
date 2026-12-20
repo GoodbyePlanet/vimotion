@@ -1,20 +1,26 @@
 import { type Key, isPrintable, keysToDisplay } from './keynotation';
 import type { MapMode } from './mappings';
-import { CHAR_ARG_MOTIONS, findChar, MOTIONS, type MotionResult, posAtColumn } from './motions';
+import { type FindKind, isFindKind, MOTIONS, type MotionResult, posAtColumn } from './motions';
 import {
   deleteLines,
+  isOperator,
   joinLines,
   linesRange,
   linewiseRange,
   linewiseText,
+  type Operator,
   type OpRange,
   shiftLines,
   toggleCase,
+  toLinewise,
 } from './operators';
-import { type ClipboardBridge, Registers } from './registers';
+import { Registers } from './registers';
 import { makeQuery, type SearchQuery, searchFrom, wordUnderCursor } from './search';
 import {
+  appendPos,
+  BRACKETS,
   charClass,
+  clamp,
   clampNormal,
   column,
   diffText,
@@ -29,11 +35,16 @@ import {
   lineStart,
   lineStartOf,
   replaceRange,
+  runStart,
 } from './text';
 import { TEXT_OBJECTS } from './textobjects';
 import { type Snapshot, UndoStack } from './undo';
 
 export type Mode = 'normal' | 'insert' | 'visual' | 'visualLine' | 'cmdline';
+
+export function isVisualMode(mode: Mode): mode is 'visual' | 'visualLine' {
+  return mode === 'visual' || mode === 'visualLine';
+}
 
 export interface EngineOptions {
   /** textarea (true) or single-line input (false). */
@@ -53,6 +64,9 @@ export interface Effects {
   message?: string;
 }
 
+/** A key that needs one more key: g, a register ("), f/F/t/T, r, or a text object (i/a). */
+type Prefix = 'g' | '"' | FindKind | 'r' | 'i' | 'a';
+
 interface Pending {
   /** Every key of the command so far, for the pending display. */
   keys: Key[];
@@ -60,10 +74,10 @@ interface Pending {
   repeatKeys: Key[];
   register?: string;
   count1: string;
-  op?: string;
+  op?: Operator;
   count2: string;
-  /** Multi-key prefix waiting for its next key: g, ", f/F/t/T, r, i/a. */
-  prefix: string;
+  /** Prefix waiting for its next key, or '' for none. */
+  prefix: Prefix | '';
 }
 
 interface InsertSession {
@@ -81,7 +95,6 @@ interface CmdLine {
   type: '/' | '?';
   text: string;
   returnMode: 'normal' | 'visual' | 'visualLine';
-  pending: Pending;
 }
 
 interface LastChange {
@@ -90,13 +103,29 @@ interface LastChange {
   insertText?: string;
 }
 
-const OPERATORS = new Set(['d', 'c', 'y', '>', '<']);
-const G_OPERATORS = new Set(['u', 'U', '~']);
 const ESCAPES = new Set(['<Esc>', '<C-[>', '<C-c>']);
-const OPEN_PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-const CLOSERS = new Set([')', ']', '}']);
+const CLOSERS = new Set(Object.values(BRACKETS));
 const QUOTES = new Set(['"', "'", '`']);
 const MAX_COUNT = 9999;
+
+/** ; repeats the last f/F/t/T; , repeats it in the other direction. */
+const REVERSE_FIND: Record<FindKind, FindKind> = { f: 'F', F: 'f', t: 'T', T: 't' };
+
+/** Visual-mode keys that run an operator on the selection (`lines`: on whole lines). */
+const VISUAL_OPERATORS = new Map<Key, { op: Operator; lines?: boolean }>([
+  ['x', { op: 'd' }],
+  ['<Del>', { op: 'd' }],
+  ['X', { op: 'd', lines: true }],
+  ['D', { op: 'd', lines: true }],
+  ['s', { op: 'c' }],
+  ['C', { op: 'c', lines: true }],
+  ['S', { op: 'c', lines: true }],
+  ['R', { op: 'c', lines: true }],
+  ['Y', { op: 'y', lines: true }],
+  ['~', { op: 'g~' }],
+  ['u', { op: 'gu' }],
+  ['U', { op: 'gU' }],
+]);
 
 function emptyPending(): Pending {
   return { keys: [], repeatKeys: [], count1: '', count2: '', prefix: '' };
@@ -123,7 +152,7 @@ export class Vim {
   private p: Pending = emptyPending();
   private insert: InsertSession | null = null;
   private lastSearch: SearchQuery | null = null;
-  private lastFind: { kind: 'f' | 'F' | 't' | 'T'; ch: string } | null = null;
+  private lastFind: { kind: FindKind; ch: string } | null = null;
   private lastChange: LastChange | null = null;
   private replaying = false;
   private effects: Effects = {};
@@ -139,35 +168,48 @@ export class Vim {
 
   /** Replace the engine's view of the field (call before feeding keys). */
   sync(text: string, cursor: number): void {
-    cursor = Math.max(0, Math.min(cursor, text.length));
-    if (this.mode === 'normal') cursor = clampNormal(text, cursor);
+    cursor = clamp(cursor, 0, text.length);
+
+    if (this.mode === 'normal') {
+      cursor = clampNormal(text, cursor);
+    }
+
     // Only an outside change (typing, a click) resets the column j/k remember.
-    if (text !== this.text || cursor !== this.cursor) this.desiredCol = column(text, cursor);
+    if (text !== this.text || cursor !== this.cursor) {
+      this.desiredCol = column(text, cursor);
+    }
+
     this.text = text;
     this.cursor = cursor;
-  }
-
-  setClipboard(bridge: ClipboardBridge | null, sync: boolean): void {
-    this.registers.setClipboard(bridge);
-    this.registers.clipboardSync = sync;
   }
 
   /** Enter a mode directly (on focus, from mouse selection...). */
   setMode(mode: 'normal' | 'insert'): void {
     this.p = emptyPending();
     this.cmdline = null;
+
     if (mode === 'insert') {
-      if (this.mode !== 'insert') this.beginInsert(this.cursor, { repeatKeys: null });
+      if (this.mode !== 'insert') {
+        this.beginInsert(this.cursor, { repeatKeys: null });
+      }
+
       return;
     }
-    if (this.mode === 'insert') this.endInsert(false);
+
+    if (this.mode === 'insert') {
+      this.endInsert(false);
+    }
+
     this.mode = 'normal';
     this.cursor = clampNormal(this.text, this.cursor);
   }
 
   /** Start Visual mode with the given anchor and cursor (mouse selection). */
   setVisual(anchor: number, cursor: number): void {
-    if (this.mode === 'insert') this.endInsert(false);
+    if (this.mode === 'insert') {
+      this.endInsert(false);
+    }
+
     this.p = emptyPending();
     this.mode = 'visual';
     this.anchor = anchor;
@@ -176,25 +218,53 @@ export class Vim {
 
   /** The Vim mode used for looking up mappings, or null when none apply. */
   mappingMode(): MapMode | null {
-    if (this.mode === 'insert') return 'i';
-    if (this.mode === 'cmdline') return null;
-    if (this.p.prefix !== '' && this.p.prefix !== 'g') return null;
-    if (this.mode === 'visual' || this.mode === 'visualLine') return 'v';
+    if (this.mode === 'insert') {
+      return 'i';
+    }
+
+    if (this.mode === 'cmdline') {
+      return null;
+    }
+
+    if (this.p.prefix !== '' && this.p.prefix !== 'g') {
+      return null;
+    }
+
+    if (this.isVisual) {
+      return 'v';
+    }
+
     return this.p.op ? 'o' : 'n';
   }
 
   /** Text for the pending-command indicator. */
   pendingDisplay(): string {
-    if (this.cmdline) return `${this.cmdline.type}${this.cmdline.text}`;
+    if (this.cmdline) {
+      return `${this.cmdline.type}${this.cmdline.text}`;
+    }
+
     return keysToDisplay(this.p.keys);
   }
 
   /** In Insert mode, should this key go to the engine instead of the browser? */
   wantsInsertKey(key: Key): boolean {
-    if (key === '<Esc>' || key === '<C-[>') return true;
-    if (key === '<C-w>' || key === '<C-u>' || key === '<C-h>') return true;
-    if (!this.options.autoCloseBrackets) return false;
-    if (key in OPEN_PAIRS || CLOSERS.has(key) || QUOTES.has(key)) return true;
+    // <C-c> is not claimed: Ctrl+C stays the browser's copy.
+    if (key === '<Esc>' || key === '<C-[>') {
+      return true;
+    }
+
+    if (key === '<C-w>' || key === '<C-u>' || key === '<C-h>') {
+      return true;
+    }
+
+    if (!this.options.autoCloseBrackets) {
+      return false;
+    }
+
+    if (key in BRACKETS || CLOSERS.has(key) || QUOTES.has(key)) {
+      return true;
+    }
+
     return key === '<BS>' && this.betweenPair();
   }
 
@@ -202,13 +272,19 @@ export class Vim {
   visualRange(): OpRange {
     const s = Math.min(this.anchor, this.cursor);
     const e = Math.max(this.anchor, this.cursor);
-    if (this.mode === 'visualLine') return linewiseRange(this.text, s, e);
+
+    if (this.mode === 'visualLine') {
+      return linewiseRange(this.text, s, e);
+    }
+
     return { start: s, end: Math.min(e + 1, this.text.length), linewise: false };
   }
 
   takeEffects(): Effects {
     const e = this.effects;
+
     this.effects = {};
+
     return e;
   }
 
@@ -217,8 +293,10 @@ export class Vim {
     switch (this.mode) {
       case 'insert':
         return this.handleInsert(key);
+
       case 'cmdline':
         return this.handleCmdline(key);
+
       default:
         return this.handleCommand(key);
     }
@@ -229,8 +307,12 @@ export class Vim {
    * keys of an Insert-mode mapping such as "jj" that were already typed).
    */
   removeBeforeCursor(s: string): boolean {
-    if (s === '' || this.cursor < s.length || this.text.slice(this.cursor - s.length, this.cursor) !== s) return false;
+    if (s === '' || !this.text.endsWith(s, this.cursor)) {
+      return false;
+    }
+
     this.deleteBefore(s.length);
+
     return true;
   }
 
@@ -240,21 +322,33 @@ export class Vim {
    */
   pasteText(raw: string): void {
     let text = raw.replace(/\r\n?/g, '\n');
-    if (!this.options.multiline) text = text.replace(/\n/g, ' ');
-    if (text === '') return;
-    if (this.mode === 'insert') {
-      this.insertText(text);
+
+    if (!this.options.multiline) {
+      text = text.replace(/\n/g, ' ');
+    }
+
+    if (text === '') {
       return;
     }
+
+    if (this.mode === 'insert') {
+      this.insertText(text);
+
+      return;
+    }
+
     this.saveUndo();
     let at: number;
+
     if (this.isVisual) {
       const r = this.visualRange();
+
       this.text = replaceRange(this.text, r.start, r.end, '');
       at = r.start;
     } else {
-      at = lineEnd(this.text, this.cursor) === this.cursor ? this.cursor : this.cursor + 1;
+      at = appendPos(this.text, this.cursor);
     }
+
     this.text = replaceRange(this.text, at, at, text);
     this.mode = 'normal';
     this.p = emptyPending();
@@ -271,12 +365,13 @@ export class Vim {
   // ------------------------------------------------------- command parsing
 
   private get isVisual(): boolean {
-    return this.mode === 'visual' || this.mode === 'visualLine';
+    return isVisualMode(this.mode);
   }
 
   private count(): number {
     const a = this.p.count1 ? parseInt(this.p.count1, 10) : 1;
     const b = this.p.count2 ? parseInt(this.p.count2, 10) : 1;
+
     return Math.min(a * b, MAX_COUNT);
   }
 
@@ -286,120 +381,187 @@ export class Vim {
 
   private cancel(): boolean {
     this.p = emptyPending();
+
     return true;
   }
 
   private handleCommand(key: Key): boolean {
     const p = this.p;
+
     p.keys.push(key);
 
     if (ESCAPES.has(key)) {
       const hadPending = p.keys.length > 1;
+
       this.p = emptyPending();
+
       if (this.isVisual) {
         this.exitVisual();
+
         return true;
       }
+
       return hadPending;
     }
 
     // Keys that complete a prefix.
     if (p.prefix !== '') {
       const prefix = p.prefix;
+
       p.prefix = '';
       p.repeatKeys.push(key);
+
       return this.handlePrefixed(prefix, key);
     }
 
     // Counts.
     const counting = p.op ? 'count2' : 'count1';
+
     if (/^[1-9]$/.test(key) || (key === '0' && p[counting] !== '')) {
       p[counting] += key;
+
       return true;
     }
 
     p.repeatKeys.push(key);
 
-    if (key === '"' && !p.op) return this.setPrefix('"');
-    if (CHAR_ARG_MOTIONS.has(key)) return this.setPrefix(key);
-    if (key === 'g') return this.setPrefix('g');
-    if ((p.op || this.isVisual) && (key === 'i' || key === 'a')) return this.setPrefix(key);
+    if (key === '"' && !p.op) {
+      return this.setPrefix('"');
+    }
+
+    if (isFindKind(key)) {
+      return this.setPrefix(key);
+    }
+
+    if (key === 'g') {
+      return this.setPrefix('g');
+    }
+
+    if ((p.op || this.isVisual) && (key === 'i' || key === 'a')) {
+      return this.setPrefix(key);
+    }
 
     // guu / gUU / g~~ : the operator's last key doubles it.
-    if (p.op && p.op.length === 2 && key === p.op[1]) return this.doubledOperator(p.op);
-    if (OPERATORS.has(key)) return this.operatorKey(key);
+    if (p.op?.length === 2 && key === p.op[1]) {
+      return this.doubledOperator(p.op);
+    }
 
-    if (key in MOTIONS) return this.motion(() => MOTIONS[key](this.motionContext()));
-    if (key === ';' || key === ',') return this.repeatFind(key === ',');
-    if (key === 'n' || key === 'N') return this.motion(() => this.searchNext(key === 'N'));
-    if (key === '*' || key === '#') return this.motion(() => this.searchWord(key === '*'));
-    if (key === '/' || key === '?') return this.startCmdline(key);
+    if (isOperator(key)) {
+      return this.operatorKey(key);
+    }
 
-    if (p.op) return this.cancel(); // unknown key after an operator
-    if (this.isVisual) return this.visualCommand(key);
+    if (key in MOTIONS) {
+      return this.motion(() => MOTIONS[key](this.motionContext()));
+    }
+
+    if (key === ';' || key === ',') {
+      return this.repeatFind(key === ',');
+    }
+
+    if (key === 'n' || key === 'N') {
+      return this.motion(() => this.searchNext(key === 'N'));
+    }
+
+    if (key === '*' || key === '#') {
+      return this.motion(() => this.searchWord(key === '*'));
+    }
+
+    if (key === '/' || key === '?') {
+      return this.startCmdline(key);
+    }
+
+    if (p.op) {
+      return this.cancel(); // unknown key after an operator
+    }
+
+    if (this.isVisual) {
+      return this.visualCommand(key);
+    }
+
     return this.normalCommand(key);
   }
 
-  private setPrefix(prefix: string): boolean {
+  private setPrefix(prefix: Prefix): boolean {
     this.p.prefix = prefix;
+
     return true;
   }
 
-  private handlePrefixed(prefix: string, key: Key): boolean {
+  private handlePrefixed(prefix: Prefix, key: Key): boolean {
     switch (prefix) {
       case '"':
         if (/^[a-zA-Z0-9"+*_]$/.test(key)) {
           this.p.register = key;
+
           return true;
         }
+
         return this.cancel();
+
       case 'f':
       case 'F':
       case 't':
       case 'T': {
-        if (!isPrintable(key)) return this.cancel();
+        if (!isPrintable(key)) {
+          return this.cancel();
+        }
+
         this.lastFind = { kind: prefix, ch: key };
+
         return this.motion(() => MOTIONS[prefix]({ ...this.motionContext(), arg: key }));
       }
+
       case 'r':
         return this.replaceChars(key);
+
       case 'i':
       case 'a':
         return this.textObject(key, prefix === 'a');
+
       case 'g':
         return this.gCommand(key);
-      default:
-        return this.cancel();
     }
   }
 
   private gCommand(key: Key): boolean {
-    const p = this.p;
-    if (key === 'g' || key === 'e' || key === 'E') {
-      const name = `g${key}`;
+    const name = `g${key}`;
+
+    if (name in MOTIONS) {
       return this.motion(() => MOTIONS[name](this.motionContext()));
     }
-    if (G_OPERATORS.has(key)) {
-      const op = `g${key}`;
-      if (this.isVisual) return this.applyVisual(op);
-      if (p.op === op) return this.doubledOperator(op);
-      if (p.op) return this.cancel();
-      p.op = op;
-      return true;
+
+    if (isOperator(name)) {
+      return this.operatorKey(name);
     }
-    if (key === 'J' && !p.op) {
-      if (this.isVisual) return this.visualJoin(false);
+
+    if (key === 'J' && !this.p.op) {
+      if (this.isVisual) {
+        return this.visualJoin(false);
+      }
+
       return this.join(false);
     }
+
     return this.cancel();
   }
 
-  private operatorKey(key: Key): boolean {
+  private operatorKey(key: Operator): boolean {
     const p = this.p;
-    if (this.isVisual) return this.applyVisual(key);
-    if (p.op === key) return this.doubledOperator(key);
-    if (p.op) return this.cancel();
+
+    if (this.isVisual) {
+      return this.applyVisual(key);
+    }
+
+    if (p.op === key) {
+      return this.doubledOperator(key);
+    }
+
+    if (p.op) {
+      return this.cancel();
+    }
+
     p.op = key;
+
     return true;
   }
 
@@ -417,27 +579,40 @@ export class Vim {
   /** Run a motion: move the cursor, extend the selection, or apply the pending operator. */
   private motion(compute: () => MotionResult | null): boolean {
     const res = compute();
-    if (!res) return this.cancel();
-    if (this.p.op) return this.operatorOverMotion(res);
 
-    let pos = res.pos;
-    if (this.mode === 'normal') pos = clampNormal(this.text, pos);
-    else pos = Math.max(0, Math.min(pos, this.text.length));
-    this.cursor = pos;
-    if (!res.keepCol) this.desiredCol = res.col ?? column(this.text, pos);
+    if (!res) {
+      return this.cancel();
+    }
+
+    if (this.p.op) {
+      return this.operatorOverMotion(this.p.op, res);
+    }
+
+    this.cursor = this.mode === 'normal' ? clampNormal(this.text, res.pos) : clamp(res.pos, 0, this.text.length);
+
+    if (!res.keepCol) {
+      this.desiredCol = res.col ?? column(this.text, this.cursor);
+    }
+
     return this.cancel();
   }
 
-  private operatorOverMotion(res: MotionResult): boolean {
+  private operatorOverMotion(op: Operator, res: MotionResult): boolean {
     const text = this.text;
     let range: OpRange;
+
     if (res.type === 'linewise') {
       range = linewiseRange(text, this.cursor, res.pos);
     } else {
       const start = Math.min(this.cursor, res.pos);
       let end = Math.max(this.cursor, res.pos);
-      if (res.type === 'inclusive') end = Math.min(end + 1, text.length);
+
+      if (res.type === 'inclusive') {
+        end = Math.min(end + 1, text.length);
+      }
+
       range = { start, end, linewise: false };
+
       // Vim's rule for exclusive motions ending in column 0 of a later line.
       if (
         res.type === 'exclusive' &&
@@ -446,125 +621,180 @@ export class Vim {
         lineIndex(text, end) > lineIndex(text, start)
       ) {
         range.end = end - 1;
+
         if (start <= firstNonBlank(text, start)) {
           range = linewiseRange(text, start, end - 1);
         }
       }
     }
-    return this.applyOperator(this.p.op!, range, res.pos);
+
+    return this.applyOperator(op, range, res.pos);
   }
 
-  private doubledOperator(op: string): boolean {
+  private doubledOperator(op: Operator): boolean {
     return this.applyOperator(op, linesRange(this.text, this.cursor, this.count()));
   }
 
   private textObject(key: Key, around: boolean): boolean {
     const fn = TEXT_OBJECTS[key];
-    if (!fn) return this.cancel();
+
+    if (!fn) {
+      return this.cancel();
+    }
+
     const res = fn(this.text, this.cursor, this.count(), around);
-    if (!res) return this.cancel();
+
+    if (!res) {
+      return this.cancel();
+    }
+
     if (this.isVisual) {
       this.anchor = res.start;
       this.cursor = Math.max(res.start, res.end - 1);
-      if (res.linewise) this.mode = 'visualLine';
+
+      if (res.linewise) {
+        this.mode = 'visualLine';
+      }
+
       return this.cancel();
     }
-    if (res.end <= res.start && !res.linewise && this.p.op !== 'c') return this.cancel();
-    return this.applyOperator(this.p.op!, { start: res.start, end: res.end, linewise: !!res.linewise });
+
+    const op = this.p.op;
+
+    // An empty object is an error, except for c (ci( on "()" types inside).
+    if (!op || (res.end <= res.start && !res.linewise && op !== 'c')) {
+      return this.cancel();
+    }
+
+    return this.applyOperator(op, { start: res.start, end: res.end, linewise: !!res.linewise });
   }
 
   private repeatFind(reverse: boolean): boolean {
     const lf = this.lastFind;
-    if (!lf) return this.cancel();
-    const flip: Record<string, 'f' | 'F' | 't' | 'T'> = { f: 'F', F: 'f', t: 'T', T: 't' };
-    const kind = reverse ? flip[lf.kind] : lf.kind;
-    return this.motion(() => {
-      const pos = findChar(this.text, this.cursor, kind, lf.ch, this.count(), true);
-      if (pos === null) return null;
-      return { pos, type: kind === 'f' || kind === 't' ? 'inclusive' : 'exclusive' };
-    });
+
+    if (!lf) {
+      return this.cancel();
+    }
+
+    const kind = reverse ? REVERSE_FIND[lf.kind] : lf.kind;
+
+    return this.motion(() => MOTIONS[kind]({ ...this.motionContext(), arg: lf.ch, isRepeat: true }));
   }
 
   // ---------------------------------------------------------------- search
 
   private runSearch(q: SearchQuery, from: number, reverse: boolean, count: number): MotionResult | null {
     let pos = from;
+
     for (let i = 0; i < count; i++) {
       const r = searchFrom(this.text, pos, q, reverse);
+
       if (!r) {
         this.effects.message = `Pattern not found: ${q.pattern}`;
+
         return null;
       }
+
       if (r.wrapped) {
         this.effects.message = q.forward !== reverse ? 'Search hit BOTTOM, continuing at TOP' : 'Search hit TOP, continuing at BOTTOM';
       }
+
       pos = r.pos;
     }
+
     return { pos, type: 'exclusive' };
   }
 
   private searchNext(reverse: boolean): MotionResult | null {
     if (!this.lastSearch) {
       this.effects.message = 'No previous search';
+
       return null;
     }
+
     return this.runSearch(this.lastSearch, this.cursor, reverse, this.count());
   }
 
   private searchWord(forward: boolean): MotionResult | null {
     const w = wordUnderCursor(this.text, this.cursor);
+
     if (!w) {
       this.effects.message = 'No string under cursor';
+
       return null;
     }
+
     this.lastSearch = makeQuery(w.word, forward, true);
+
     return this.runSearch(this.lastSearch, w.start, false, this.count());
   }
 
-  private startCmdline(type: string): boolean {
-    const returnMode = this.mode === 'visual' || this.mode === 'visualLine' ? this.mode : 'normal';
-    this.cmdline = { type: type as '/' | '?', text: '', returnMode, pending: this.p };
+  private startCmdline(type: '/' | '?'): boolean {
+    const returnMode = isVisualMode(this.mode) ? this.mode : 'normal';
+
+    this.cmdline = { type, text: '', returnMode };
     this.mode = 'cmdline';
+
     return true;
   }
 
   private handleCmdline(key: Key): boolean {
     const cl = this.cmdline!;
+
     const leave = () => {
       this.mode = cl.returnMode;
       this.cmdline = null;
     };
+
     if (ESCAPES.has(key)) {
       leave();
+
       return this.cancel();
     }
+
     if (key === '<CR>') {
       leave();
       const pattern = cl.text || this.lastSearch?.pattern;
-      if (!pattern) return this.cancel();
-      this.p = cl.pending;
+
+      if (!pattern) {
+        return this.cancel();
+      }
+
       this.p.repeatKeys.push(...[...cl.text], '<CR>');
       this.lastSearch = makeQuery(pattern, cl.type === '/');
       const q = this.lastSearch;
+
       return this.motion(() => this.runSearch(q, this.cursor, false, this.count()));
     }
+
     if (key === '<BS>' || key === '<C-h>') {
       if (cl.text === '') {
         leave();
+
         return this.cancel();
       }
+
       cl.text = [...cl.text].slice(0, -1).join('');
+
       return true;
     }
+
     if (key === '<C-u>') {
       cl.text = '';
+
       return true;
     }
+
     if (key === '<C-w>') {
       cl.text = cl.text.replace(/\s*\S+\s*$/, '');
+
       return true;
     }
-    if (isPrintable(key)) cl.text += key;
+
+    if (isPrintable(key)) {
+      cl.text += key;
+    }
+
     return true;
   }
 
@@ -580,14 +810,17 @@ export class Vim {
 
   /** Remember the finished command for "." (non-insert changes). */
   private recordChange(): void {
-    if (this.replaying) return;
+    if (this.replaying) {
+      return;
+    }
+
     this.lastChange = {
       keys: [...this.p.repeatKeys],
       count: this.hasCount() ? this.count() : null,
     };
   }
 
-  private applyOperator(op: string, range: OpRange, motionPos?: number): boolean {
+  private applyOperator(op: Operator, range: OpRange, motionPos?: number): boolean {
     const text = this.text;
     const reg = this.p.register;
     const content = range.linewise ? linewiseText(text, range) : text.slice(range.start, range.end);
@@ -596,65 +829,84 @@ export class Vim {
       case 'y': {
         this.registers.store(reg, { text: content, linewise: range.linewise }, 'yank');
         this.effects.yank = { start: range.start, end: range.end };
-        if (!range.linewise) this.cursor = range.start;
-        else if (motionPos !== undefined && motionPos < this.cursor && lineIndex(text, range.start) < lineIndex(text, this.cursor)) {
+
+        if (!range.linewise) {
+          this.cursor = range.start;
+        } else if (motionPos !== undefined && motionPos < this.cursor && lineIndex(text, range.start) < lineIndex(text, this.cursor)) {
           this.cursor = posAtColumn(text, lineIndex(text, range.start), column(text, this.cursor));
         }
+
         this.cursor = clampNormal(this.text, this.cursor);
+
         return this.cancel();
       }
+
       case 'd': {
         this.saveUndo();
         this.registers.store(reg, { text: content, linewise: range.linewise }, 'delete');
+
         if (range.linewise) {
           const r = deleteLines(text, range);
+
           this.text = r.text;
           this.cursor = r.cursor;
         } else {
           this.text = replaceRange(text, range.start, range.end, '');
           this.cursor = clampNormal(this.text, range.start);
         }
+
         this.desiredCol = column(this.text, this.cursor);
         this.recordChange();
+
         return this.cancel();
       }
+
       case 'c': {
         const before = this.snapshot();
+
         this.registers.store(reg, { text: content, linewise: range.linewise }, 'delete');
         let at = range.start;
+
         if (range.linewise) {
           const indent = indentOf(text, range.start);
+
           this.text = replaceRange(text, range.start, range.end, indent);
           at = range.start + indent.length;
         } else {
           this.text = replaceRange(text, range.start, range.end, '');
         }
+
         this.beginInsert(at, { before, repeatKeys: this.p.repeatKeys });
         this.p = emptyPending();
+
         return true;
       }
+
       case '>':
       case '<': {
         this.saveUndo();
-        const lines = range.linewise ? range : linewiseRange(text, range.start, Math.max(range.start, range.end - 1));
+        const lines = toLinewise(text, range);
+
         this.text = shiftLines(text, lines, op === '>' ? 1 : -1, this.options.tabWidth);
         this.cursor = firstNonBlank(this.text, lines.start);
         this.recordChange();
+
         return this.cancel();
       }
+
       case 'gu':
       case 'gU':
       case 'g~': {
         this.saveUndo();
         const slice = text.slice(range.start, range.end);
         const changed = op === 'gu' ? slice.toLowerCase() : op === 'gU' ? slice.toUpperCase() : toggleCase(slice);
+
         this.text = replaceRange(text, range.start, range.end, changed);
         this.cursor = clampNormal(this.text, range.start);
         this.recordChange();
+
         return this.cancel();
       }
-      default:
-        return this.cancel();
     }
   }
 
@@ -664,76 +916,113 @@ export class Vim {
     const count = this.count();
     const text = this.text;
     const c = this.cursor;
+
     switch (key) {
       case 'i':
       case '<Insert>':
         return this.startInsert(c, count);
+
       case 'a':
-        return this.startInsert(lineEnd(text, c) > c ? c + 1 : c, count);
+        return this.startInsert(appendPos(text, c), count);
+
       case 'I':
         return this.startInsert(firstNonBlank(text, c), count);
+
       case 'A':
         return this.startInsert(lineEnd(text, c), count);
+
       case 'o':
       case 'O':
         return this.openLine(key === 'O', count);
+
       case 'x':
       case '<Del>': {
         const end = Math.min(c + count, lineEnd(text, c));
-        if (end <= c) return this.cancel();
+
+        if (end <= c) {
+          return this.cancel();
+        }
+
         return this.applyOperator('d', { start: c, end, linewise: false });
       }
+
       case 'X': {
         const start = Math.max(lineStart(text, c), c - count);
-        if (start >= c) return this.cancel();
+
+        if (start >= c) {
+          return this.cancel();
+        }
+
         return this.applyOperator('d', { start, end: c, linewise: false });
       }
+
       case 's': {
         const end = Math.min(c + count, lineEnd(text, c));
+
         return this.applyOperator('c', { start: c, end, linewise: false });
       }
+
       case 'S':
         return this.applyOperator('c', linesRange(text, c, count));
+
       case 'C':
       case 'D': {
-        const lastLine = Math.min(lineIndex(text, c) + count - 1, lineCount(text) - 1);
-        const end = lineEnd(text, lineStartOf(text, lastLine));
+        const end = linesRange(text, c, count).end;
+
         return this.applyOperator(key === 'C' ? 'c' : 'd', { start: c, end, linewise: false });
       }
+
       case 'Y':
         return this.applyOperator('y', linesRange(text, c, count));
+
       case 'p':
       case 'P':
         return this.put(key === 'P', count);
+
       case 'r':
         return this.setPrefix('r');
+
       case 'J':
         return this.join(true);
+
       case '~': {
         const end = Math.min(c + count, lineEnd(text, c));
-        if (end <= c) return this.cancel();
+
+        if (end <= c) {
+          return this.cancel();
+        }
+
         this.saveUndo();
         this.text = replaceRange(text, c, end, toggleCase(text.slice(c, end)));
         this.cursor = clampNormal(this.text, end);
         this.recordChange();
+
         return this.cancel();
       }
+
       case 'u':
         return this.undoRedo(false, count);
+
       case '<C-r>':
         return this.undoRedo(true, count);
+
       case '.':
         return this.repeatLastChange();
+
       case 'v':
       case 'V':
         this.mode = key === 'v' ? 'visual' : 'visualLine';
         this.anchor = c;
+
         return this.cancel();
+
       case '<C-d>':
       case '<C-u>':
         return this.scroll(key === '<C-d>' ? 1 : -1);
+
       default:
         this.cancel();
+
         // Swallow stray printable keys so they never type into the field.
         return isPrintable(key);
     }
@@ -742,25 +1031,34 @@ export class Vim {
   private startInsert(at: number, count: number): boolean {
     this.beginInsert(at, { count, repeatKeys: this.p.repeatKeys, repeatCount: this.hasCount() ? count : null });
     this.p = emptyPending();
+
     return true;
   }
 
   private openLine(above: boolean, count: number): boolean {
     const text = this.text;
     const c = this.cursor;
-    if (!this.options.multiline) return this.startInsert(above ? 0 : text.length, count);
+
+    if (!this.options.multiline) {
+      return this.startInsert(above ? 0 : text.length, count);
+    }
+
     const before = this.snapshot();
     const indent = indentOf(text, c);
     let at: number;
+
     if (above) {
       const ls = lineStart(text, c);
+
       this.text = replaceRange(text, ls, ls, `${indent}\n`);
       at = ls + indent.length;
     } else {
       const le = lineEnd(text, c);
+
       this.text = replaceRange(text, le, le, `\n${indent}`);
       at = le + 1 + indent.length;
     }
+
     this.beginInsert(at, {
       before,
       count,
@@ -769,114 +1067,176 @@ export class Vim {
       repeatCount: this.hasCount() ? count : null,
     });
     this.p = emptyPending();
+
     return true;
   }
 
   private put(before: boolean, count: number): boolean {
     const reg = this.registers.get(this.p.register);
-    if (!reg || reg.text === '') return this.cancel();
+
+    if (!reg || reg.text === '') {
+      return this.cancel();
+    }
+
     this.saveUndo();
     const text = this.text;
     const c = this.cursor;
+
     if (reg.linewise && this.options.multiline) {
       const body = reg.text.endsWith('\n') ? reg.text.slice(0, -1) : reg.text;
       const block = Array(count).fill(body).join('\n');
+
       if (before) {
         const at = lineStart(text, c);
+
         this.text = replaceRange(text, at, at, `${block}\n`);
         this.cursor = firstNonBlank(this.text, at);
       } else {
         const at = lineEnd(text, c);
+
         this.text = replaceRange(text, at, at, `\n${block}`);
         this.cursor = firstNonBlank(this.text, at + 1);
       }
     } else {
       let body = reg.text;
-      if (!this.options.multiline) body = body.replace(/\n+$/, '').replace(/\n/g, ' ');
+
+      if (!this.options.multiline) {
+        body = body.replace(/\n+$/, '').replace(/\n/g, ' ');
+      }
+
       body = body.repeat(count);
-      const at = before || lineEnd(text, c) === c ? c : c + 1;
+      const at = before ? c : appendPos(text, c);
+
       this.text = replaceRange(text, at, at, body);
       this.cursor = clampNormal(this.text, at + Math.max(0, body.length - 1));
     }
+
     this.recordChange();
+
     return this.cancel();
   }
 
   private replaceChars(key: Key): boolean {
     const ch = key === '<CR>' ? '\n' : key;
-    if (!isPrintable(ch) && ch !== '\n') return this.cancel();
-    if (this.isVisual) {
-      const r = this.visualRange();
-      this.saveUndo();
-      const slice = this.text.slice(r.start, r.end).replace(/[^\n]/g, ch);
-      this.text = replaceRange(this.text, r.start, r.end, slice);
-      this.exitVisual(r.start);
+
+    if (!isPrintable(ch) && ch !== '\n') {
       return this.cancel();
     }
+
+    if (this.isVisual) {
+      const r = this.visualRange();
+
+      this.saveUndo();
+      const slice = this.text.slice(r.start, r.end).replace(/[^\n]/g, ch);
+
+      this.text = replaceRange(this.text, r.start, r.end, slice);
+      this.exitVisual(r.start);
+
+      return this.cancel();
+    }
+
     const count = this.count();
     const c = this.cursor;
     const end = c + count;
-    if (end > lineEnd(this.text, c)) return this.cancel();
+
+    if (end > lineEnd(this.text, c)) {
+      return this.cancel();
+    }
+
     this.saveUndo();
     const replacement = ch === '\n' ? '\n' : ch.repeat(count);
+
     this.text = replaceRange(this.text, c, end, replacement);
     this.cursor = ch === '\n' ? c + 1 : end - 1;
     this.recordChange();
+
     return this.cancel();
   }
 
   private join(spaces: boolean): boolean {
-    if (!this.options.multiline) return this.cancel();
+    if (!this.options.multiline) {
+      return this.cancel();
+    }
+
     const r = joinLines(this.text, this.cursor, Math.max(2, this.count()), spaces);
-    if (!r) return this.cancel();
+
+    if (!r) {
+      return this.cancel();
+    }
+
     this.saveUndo();
     this.text = r.text;
     this.cursor = clampNormal(r.text, r.cursor);
     this.recordChange();
+
     return this.cancel();
   }
 
   private undoRedo(redo: boolean, count: number): boolean {
     for (let i = 0; i < count; i++) {
       const snap = redo ? this.undo.redo(this.snapshot()) : this.undo.undo(this.snapshot());
+
       if (!snap) {
         this.effects.message = redo ? 'Already at newest change' : 'Already at oldest change';
         break;
       }
+
       this.text = snap.text;
       this.cursor = clampNormal(snap.text, snap.cursor);
     }
+
     this.desiredCol = column(this.text, this.cursor);
+
     return this.cancel();
   }
 
   private repeatLastChange(): boolean {
     const lc = this.lastChange;
     const override = this.hasCount() ? this.count() : null;
+
     this.p = emptyPending();
-    if (!lc) return true;
+
+    if (!lc) {
+      return true;
+    }
+
     const count = override ?? lc.count;
     const keys = [...(count ? String(count).split('') : []), ...lc.keys];
+
     this.replaying = true;
+
     try {
-      for (const k of keys) this.feed(k);
+      for (const k of keys) {
+        this.feed(k);
+      }
+
       if (this.mode === 'insert') {
-        if (lc.insertText) this.insertText(lc.insertText);
+        if (lc.insertText) {
+          this.insertText(lc.insertText);
+        }
+
         this.feed('<Esc>');
       }
     } finally {
       this.replaying = false;
     }
+
     return true;
   }
 
   private scroll(dir: 1 | -1): boolean {
     const lines = this.hasCount() ? this.count() : Math.max(1, this.options.scrollLines());
     const cur = lineIndex(this.text, this.cursor);
-    const target = Math.max(0, Math.min(lineCount(this.text) - 1, cur + dir * lines));
+    const target = clamp(cur + dir * lines, 0, lineCount(this.text) - 1);
+
     this.cursor = posAtColumn(this.text, target, this.desiredCol);
-    if (this.mode === 'normal') this.cursor = clampNormal(this.text, this.cursor);
+
+    if (this.mode === 'normal') {
+      this.cursor = clampNormal(this.text, this.cursor);
+    }
+
     this.effects.scroll = dir * lines;
+
     return this.cancel();
   }
 
@@ -884,130 +1244,171 @@ export class Vim {
 
   private exitVisual(cursor?: number): void {
     this.mode = 'normal';
-    if (cursor !== undefined) this.cursor = cursor;
+
+    if (cursor !== undefined) {
+      this.cursor = cursor;
+    }
+
     this.cursor = clampNormal(this.text, this.cursor);
     this.desiredCol = column(this.text, this.cursor);
   }
 
   private visualCommand(key: Key): boolean {
+    const operator = VISUAL_OPERATORS.get(key);
+
+    if (operator) {
+      if (operator.lines) {
+        this.mode = 'visualLine';
+      }
+
+      return this.applyVisual(operator.op);
+    }
+
     switch (key) {
       case 'v':
       case 'V': {
         const target = key === 'v' ? 'visual' : 'visualLine';
-        if (this.mode === target) this.exitVisual();
-        else this.mode = target;
+
+        if (this.mode === target) {
+          this.exitVisual();
+        } else {
+          this.mode = target;
+        }
+
         return this.cancel();
       }
+
       case 'o':
       case 'O': {
         const a = this.anchor;
+
         this.anchor = this.cursor;
         this.cursor = a;
+
         return this.cancel();
       }
-      case 'x':
-      case '<Del>':
-        return this.applyVisual('d');
-      case 's':
-        return this.applyVisual('c');
-      case 'X':
-      case 'D':
-        this.mode = 'visualLine';
-        return this.applyVisual('d');
-      case 'C':
-      case 'S':
-      case 'R':
-        this.mode = 'visualLine';
-        return this.applyVisual('c');
-      case 'Y':
-        this.mode = 'visualLine';
-        return this.applyVisual('y');
-      case '~':
-        return this.applyVisual('g~');
-      case 'u':
-        return this.applyVisual('gu');
-      case 'U':
-        return this.applyVisual('gU');
+
       case 'J':
         return this.visualJoin(true);
+
       case 'r':
         return this.setPrefix('r');
+
       case 'p':
       case 'P':
         return this.visualPut(key === 'P');
+
       case '<C-d>':
       case '<C-u>':
         return this.scroll(key === '<C-d>' ? 1 : -1);
+
       default:
         this.cancel();
+
         return isPrintable(key);
     }
   }
 
-  private applyVisual(op: string): boolean {
+  private applyVisual(op: Operator): boolean {
     const range = this.visualRange();
     const start = range.start;
+
     this.mode = 'normal';
+
     if (op === 'y') {
       this.cursor = start;
+
       return this.applyOperator(op, range);
     }
+
     // Visual changes are not dot-repeatable here; keep "." on the previous change.
     const saved = this.lastChange;
-    const replaying = this.replaying;
-    this.replaying = true;
     const r = op === '>' || op === '<' ? this.shiftVisual(op, range) : this.applyOperator(op, range);
-    this.replaying = replaying;
-    if (this.insert) this.insert.repeatKeys = null;
+
+    if (this.insert) {
+      this.insert.repeatKeys = null;
+    }
+
     this.lastChange = saved;
+
     return r;
   }
 
-  private shiftVisual(op: string, range: OpRange): boolean {
-    const lines = linewiseRange(this.text, range.start, Math.max(range.start, range.end - (range.linewise ? 0 : 1)));
+  private shiftVisual(op: '>' | '<', range: OpRange): boolean {
+    const lines = toLinewise(this.text, range);
+
     this.saveUndo();
     let t = this.text;
     const firstLine = lineIndex(t, lines.start);
     const lastLine = lineIndex(t, lines.end);
+
     for (let i = 0; i < this.count(); i++) {
-      const s = lineStartOf(t, firstLine);
-      const e = lineEnd(t, lineStartOf(t, lastLine));
-      t = shiftLines(t, { start: s, end: e, linewise: true }, op === '>' ? 1 : -1, this.options.tabWidth);
+      const block = linewiseRange(t, lineStartOf(t, firstLine), lineStartOf(t, lastLine));
+
+      t = shiftLines(t, block, op === '>' ? 1 : -1, this.options.tabWidth);
     }
+
     this.text = t;
     this.cursor = firstNonBlank(t, lineStartOf(t, firstLine));
+
     return this.cancel();
   }
 
   private visualJoin(spaces: boolean): boolean {
     const range = this.visualRange();
     const lines = lineIndex(this.text, range.end) - lineIndex(this.text, range.start) + 1;
+
     this.mode = 'normal';
     this.cursor = range.start;
-    if (!this.options.multiline) return this.cancel();
+
+    if (!this.options.multiline) {
+      return this.cancel();
+    }
+
     const r = joinLines(this.text, range.start, Math.max(2, lines), spaces);
-    if (!r) return this.cancel();
+
+    if (!r) {
+      return this.cancel();
+    }
+
     this.saveUndo();
     this.text = r.text;
     this.cursor = clampNormal(r.text, r.cursor);
+
     return this.cancel();
   }
 
   private visualPut(keepRegister: boolean): boolean {
     const reg = this.registers.get(this.p.register);
     const range = this.visualRange();
+
     this.mode = 'normal';
-    if (!reg) return this.cancel();
+
+    if (!reg) {
+      return this.cancel();
+    }
+
     this.saveUndo();
     const replaced = range.linewise ? linewiseText(this.text, range) : this.text.slice(range.start, range.end);
     let body = reg.text;
-    if (reg.linewise && !range.linewise) body = `\n${body}`;
-    else if (!reg.linewise && range.linewise) body = body.replace(/\n$/, '');
-    else if (reg.linewise && range.linewise) body = body.replace(/\n$/, '');
-    if (!this.options.multiline) body = body.replace(/\n/g, ' ').trim();
+
+    if (range.linewise) {
+      body = body.replace(/\n$/, '');
+    } else if (reg.linewise) {
+      body = `\n${body}`;
+    }
+
+    if (!this.options.multiline) {
+      body = body.replace(/\n/g, ' ').trim();
+    }
+
     this.text = replaceRange(this.text, range.start, range.end, body);
     this.cursor = clampNormal(this.text, range.start + (reg.linewise ? (range.linewise ? 0 : 1) : Math.max(0, body.length - 1)));
-    if (!keepRegister) this.registers.store(undefined, { text: replaced, linewise: range.linewise }, 'delete');
+
+    if (!keepRegister) {
+      this.registers.store(undefined, { text: replaced, linewise: range.linewise }, 'delete');
+    }
+
     return this.cancel();
   }
 
@@ -1025,7 +1426,8 @@ export class Vim {
   ): void {
     this.mode = 'insert';
     const before = opts.before ?? this.snapshot();
-    this.cursor = Math.max(0, Math.min(at, this.text.length));
+
+    this.cursor = clamp(at, 0, this.text.length);
     this.insert = {
       before,
       baseline: this.text,
@@ -1039,19 +1441,33 @@ export class Vim {
   /** Leave Insert mode. `moveLeft` mirrors Vim's cursor step back on <Esc>. */
   private endInsert(moveLeft: boolean): void {
     const s = this.insert;
+
     this.insert = null;
     this.mode = 'normal';
-    if (!s) return;
+
+    if (!s) {
+      return;
+    }
+
     const d = diffText(s.baseline, this.text);
     const inserted = d ? d.inserted : '';
+
     if (s.count > 1 && inserted) {
       this.insertText((s.repeatPrefix + inserted).repeat(s.count - 1));
     }
-    if (this.text !== s.before.text) this.undo.push(s.before);
+
+    if (this.text !== s.before.text) {
+      this.undo.push(s.before);
+    }
+
     if (s.repeatKeys && !this.replaying && (inserted || this.text !== s.before.text)) {
       this.lastChange = { keys: s.repeatKeys, count: s.repeatCount, insertText: inserted };
     }
-    if (moveLeft && this.cursor > lineStart(this.text, this.cursor)) this.cursor--;
+
+    if (moveLeft && this.cursor > lineStart(this.text, this.cursor)) {
+      this.cursor--;
+    }
+
     this.cursor = clampNormal(this.text, this.cursor);
     this.desiredCol = column(this.text, this.cursor);
   }
@@ -1059,12 +1475,17 @@ export class Vim {
   private betweenPair(): boolean {
     const prev = this.text[this.cursor - 1];
     const next = this.text[this.cursor];
-    if (prev === undefined || next === undefined) return false;
-    return OPEN_PAIRS[prev] === next || (QUOTES.has(prev) && prev === next);
+
+    if (prev === undefined || next === undefined) {
+      return false;
+    }
+
+    return BRACKETS[prev] === next || (QUOTES.has(prev) && prev === next);
   }
 
   private deleteBefore(n: number): void {
     const start = Math.max(0, this.cursor - n);
+
     this.text = replaceRange(this.text, start, this.cursor, '');
     this.cursor = start;
   }
@@ -1072,70 +1493,116 @@ export class Vim {
   private handleInsert(key: Key): boolean {
     const text = this.text;
     const c = this.cursor;
+
+    if (ESCAPES.has(key)) {
+      this.endInsert(true);
+
+      return true;
+    }
+
     switch (key) {
-      case '<Esc>':
-      case '<C-[>':
-      case '<C-c>':
-        this.endInsert(true);
-        return true;
       case '<BS>':
       case '<C-h>':
         if (this.options.autoCloseBrackets && this.betweenPair()) {
           this.text = replaceRange(text, c - 1, c + 1, '');
           this.cursor = c - 1;
-        } else if (c > 0) this.deleteBefore(1);
+        } else if (c > 0) {
+          this.deleteBefore(1);
+        }
+
         return true;
+
       case '<Del>':
         this.text = replaceRange(text, c, c + 1, '');
+
         return true;
+
       case '<C-w>': {
         const ls = lineStart(text, c);
         let p = c;
-        if (p === ls) p = Math.max(0, p - 1); // at line start: join with the previous line
-        else {
-          while (p > ls && isBlank(text[p - 1])) p--;
-          const cls = charClass(text[p - 1]);
-          while (p > ls && cls !== 0 && charClass(text[p - 1]) === cls) p--;
+
+        if (p === ls) {
+          p = Math.max(0, p - 1); // at line start: join with the previous line
+        } else {
+          while (p > ls && isBlank(text[p - 1])) {
+            p--;
+          }
+
+          if (charClass(text[p - 1]) !== 0) {
+            p = runStart(text, p - 1, false, ls);
+          }
         }
+
         this.deleteBefore(c - p);
+
         return true;
       }
+
       case '<C-u>': {
         const ls = lineStart(text, c);
         const fnb = firstNonBlank(text, c);
+
         this.deleteBefore(c - (c > fnb ? fnb : ls));
+
         return true;
       }
+
       case '<CR>':
-        if (!this.options.multiline) return false;
-        this.insertText(`\n${indentOf(text, c).slice(0, c - lineStart(text, c))}`);
+        if (!this.options.multiline) {
+          return false;
+        }
+
+        this.insertText(`\n${indentOf(text, c).slice(0, column(text, c))}`);
+
         return true;
+
       case '<Tab>':
         this.insertText(' '.repeat(this.options.tabWidth));
+
         return true;
+
       case '<Left>':
         this.cursor = Math.max(0, c - 1);
+
         return true;
+
       case '<Right>':
         this.cursor = Math.min(text.length, c + 1);
+
         return true;
+
       case '<Home>':
         this.cursor = lineStart(text, c);
+
         return true;
+
       case '<End>':
         this.cursor = lineEnd(text, c);
+
         return true;
+
       case '<Up>':
       case '<Down>': {
         const target = lineIndex(text, c) + (key === '<Up>' ? -1 : 1);
-        if (target < 0 || target >= lineCount(text)) return true;
+
+        if (target < 0 || target >= lineCount(text)) {
+          return true;
+        }
+
         const start = lineStartOf(text, target);
+
         this.cursor = Math.min(start + column(text, c), lineEnd(text, start));
+
         return true;
       }
+
       default:
-        if (!isPrintable(key)) return false;
+        if (!isPrintable(key)) {
+          return false;
+        }
+
         this.typeChar(key);
+
         return true;
     }
   }
@@ -1146,21 +1613,28 @@ export class Vim {
       const next = this.text[this.cursor];
       const prev = this.text[this.cursor - 1];
       const freeAfter = next === undefined || isSpace(next) || CLOSERS.has(next) || next === ',' || next === ';';
+
       if ((CLOSERS.has(ch) || QUOTES.has(ch)) && next === ch) {
         this.cursor++;
+
         return;
       }
-      if (ch in OPEN_PAIRS && freeAfter) {
-        this.insertText(ch + OPEN_PAIRS[ch]);
+
+      if (ch in BRACKETS && freeAfter) {
+        this.insertText(ch + BRACKETS[ch]);
         this.cursor--;
+
         return;
       }
+
       if (QUOTES.has(ch) && freeAfter && !isWordChar(prev) && !QUOTES.has(prev ?? '')) {
         this.insertText(ch + ch);
         this.cursor--;
+
         return;
       }
     }
+
     this.insertText(ch);
   }
 }

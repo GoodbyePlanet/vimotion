@@ -8,7 +8,10 @@ function showState(s: Settings): void {
 }
 
 ext.commands.onCommand.addListener((command) => {
-  if (command !== 'toggle-vimotion') return;
+  if (command !== 'toggle-vimotion') {
+    return;
+  }
+
   void loadSettings().then((s) => saveSettings({ enabled: !s.enabled }));
 });
 

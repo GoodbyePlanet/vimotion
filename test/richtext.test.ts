@@ -3,9 +3,11 @@ import { TextModel } from '../src/content/richtext';
 
 function model(html: string): TextModel {
   const root = document.createElement('div');
+
   root.setAttribute('contenteditable', 'true');
   root.innerHTML = html;
   document.body.replaceChildren(root);
+
   return new TextModel(root);
 }
 
@@ -14,6 +16,7 @@ function roundTrips(m: TextModel): void {
   for (let pos = 0; pos <= m.text.length; pos++) {
     for (const bias of ['forward', 'backward'] as const) {
       const p = m.toDom(pos, bias);
+
       expect(m.fromDom(p.node, p.offset), `pos ${pos} ${bias} in ${JSON.stringify(m.text)}`).toBe(pos);
     }
   }
@@ -47,6 +50,7 @@ describe('TextModel text', () => {
     ],
   ])('%s', (_name, html, text) => {
     const m = model(html);
+
     expect(m.text).toBe(text);
     roundTrips(m);
   });
@@ -56,6 +60,7 @@ describe('TextModel positions', () => {
   test('characters map into their text node', () => {
     const m = model('<p>ab</p><p>cd</p>');
     const p = m.toDom(3);
+
     expect(p.node.textContent).toBe('cd');
     expect(p.offset).toBe(0);
   });
@@ -63,12 +68,14 @@ describe('TextModel positions', () => {
   test('end of a line maps to the end of its text, not the next line', () => {
     const m = model('<p>ab</p><p>cd</p>');
     const p = m.toDom(2, 'forward');
+
     expect(p.node.textContent).toBe('ab');
     expect(p.offset).toBe(2);
   });
 
   test('bias picks the side between two text nodes', () => {
     const m = model('<p>a<b>b</b></p>');
+
     expect(m.toDom(1, 'forward').node.textContent).toBe('b');
     expect(m.toDom(1, 'backward').node.textContent).toBe('a');
   });
@@ -76,6 +83,7 @@ describe('TextModel positions', () => {
   test('empty paragraph maps before its <br>', () => {
     const m = model('<p>a</p><p><br></p>');
     const p = m.toDom(2);
+
     expect((p.node as Element).tagName).toBe('P');
     expect(p.offset).toBe(0);
   });
@@ -83,6 +91,7 @@ describe('TextModel positions', () => {
   test('element positions between blocks read as the end of the line before', () => {
     const m = model('<p>ab</p><p>cd</p>');
     const root = document.body.firstElementChild as Element;
+
     expect(m.fromDom(root, 1)).toBe(2);
     expect(m.fromDom(root.firstChild as Node, 1)).toBe(2);
     expect(m.fromDom(root, 2)).toBe(5);

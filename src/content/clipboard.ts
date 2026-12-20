@@ -16,7 +16,9 @@ export const clipboardBridge: ClipboardBridge = {
 
 export async function refreshClipboard(): Promise<void> {
   try {
-    if (navigator.clipboard?.readText) cached = await navigator.clipboard.readText();
+    if (navigator.clipboard?.readText) {
+      cached = await navigator.clipboard.readText();
+    }
   } catch {
     // Permission missing or the document is not focused.
   }

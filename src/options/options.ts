@@ -21,29 +21,52 @@ function showStatus(text: string): void {
   }, 1500);
 }
 
+function isCheckbox(el: Control): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'checkbox';
+}
+
+function isNumberInput(el: Control): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'number';
+}
+
 function fill(s: Settings): void {
   for (const el of controls) {
     const value = s[el.dataset.key as Key];
-    if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = Boolean(value);
-    else el.value = String(value);
+
+    if (isCheckbox(el)) {
+      el.checked = Boolean(value);
+    } else {
+      el.value = String(value);
+    }
   }
+
   validateMappings();
 }
 
 function read(el: Control): unknown {
-  if (el instanceof HTMLInputElement && el.type === 'checkbox') return el.checked;
-  if (el instanceof HTMLInputElement && el.type === 'number') return Number(el.value);
+  if (isCheckbox(el)) {
+    return el.checked;
+  }
+
+  if (isNumberInput(el)) {
+    return Number(el.value);
+  }
+
   return el.value;
 }
 
 function validateMappings(): void {
   const { mappings, errors } = parseMappings(mappingsBox.value);
+
   report.replaceChildren();
   const summary = document.createElement('div');
+
   summary.textContent = `${mappings.length} mapping${mappings.length === 1 ? '' : 's'} active`;
   report.append(summary);
+
   for (const e of errors) {
     const line = document.createElement('div');
+
     line.className = 'error';
     line.textContent = `Line ${e.line}: ${e.message} (ignored)`;
     report.append(line);
@@ -57,21 +80,31 @@ function scheduleSave(): void {
 
 async function save(): Promise<void> {
   const raw: Record<string, unknown> = {};
-  for (const el of controls) raw[el.dataset.key as Key] = read(el);
+
+  for (const el of controls) {
+    raw[el.dataset.key as Key] = read(el);
+  }
+
   const s = normalize(raw);
+
   await saveSettings(s);
+
   // Show clamped numbers, except in the field being typed in.
   for (const el of controls) {
-    if (el instanceof HTMLInputElement && el.type === 'number' && el !== document.activeElement) {
+    if (isNumberInput(el) && el !== document.activeElement) {
       el.value = String(s[el.dataset.key as Key]);
     }
   }
+
   showStatus('Saved');
 }
 
 for (const el of controls) {
-  el.addEventListener(el instanceof HTMLInputElement && el.type === 'checkbox' ? 'change' : 'input', () => {
-    if (el === mappingsBox) validateMappings();
+  el.addEventListener(isCheckbox(el) ? 'change' : 'input', () => {
+    if (el === mappingsBox) {
+      validateMappings();
+    }
+
     scheduleSave();
   });
 }
@@ -82,11 +115,15 @@ document.getElementById('add-btn')!.addEventListener('click', () => {
   const rhs = document.getElementById('add-rhs') as HTMLInputElement;
   const l = lhs.value.trim().replace(/\s+/g, '<Space>');
   const r = rhs.value.trim();
+
   if (!l || !r) {
     (l ? rhs : lhs).focus();
+
     return;
   }
+
   const text = mappingsBox.value.replace(/\n*$/, '\n');
+
   mappingsBox.value = `${text}${mode} ${l} ${r}\n`;
   lhs.value = '';
   rhs.value = '';
@@ -95,7 +132,10 @@ document.getElementById('add-btn')!.addEventListener('click', () => {
 });
 
 document.getElementById('reset')!.addEventListener('click', async () => {
-  if (!confirm('Reset all Vimotion settings, including your mappings?')) return;
+  if (!confirm('Reset all Vimotion settings, including your mappings?')) {
+    return;
+  }
+
   await resetSettings();
   fill(DEFAULTS);
   showStatus('Reset');

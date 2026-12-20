@@ -17,6 +17,8 @@ export async function resetSettings(): Promise<void> {
 
 export function onSettingsChanged(cb: (s: Settings) => void): void {
   ext.storage.onChanged.addListener((_changes, area) => {
-    if (area === 'sync') void loadSettings().then(cb);
+    if (area === 'sync') {
+      void loadSettings().then(cb);
+    }
   });
 }
