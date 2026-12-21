@@ -1,17 +1,20 @@
 import { keyFromEvent } from '../engine/keynotation';
 import { parseMappings } from '../engine/mappings';
 import { Registers } from '../engine/registers';
+import { loadClipboardGranted, onClipboardGrantedChanged } from '../settings/clipboardPermission';
 import { DEFAULTS, isExcluded, type Settings } from '../settings/schema';
 import { loadSettings, onSettingsChanged } from '../settings/storage';
 import { type FieldAdapter, TextFieldAdapter } from './adapter';
-import { clipboardBridge, refreshClipboard } from './clipboard';
+import { clipboardBridge, refreshClipboard, setClipboardAllowed } from './clipboard';
 import { type Config, Controller } from './controller';
 import { deepActiveElement, eventTarget, isEditableField } from './field';
 import { Overlay } from './overlay';
 import { ContentEditableAdapter, editingHost } from './richtext';
 
 const config: Config = { settings: DEFAULTS, mappings: [], version: 0 };
-const registers = new Registers(clipboardBridge, DEFAULTS.clipboardSync);
+const registers = new Registers(clipboardBridge, false);
+/** The optional clipboard permissions are granted in this browser. */
+let clipboardGranted = false;
 const controllers = new WeakMap<HTMLElement, Controller>();
 let overlay: Overlay | null = null;
 let current: Controller | null = null;
@@ -21,11 +24,17 @@ let richText = false;
 /** Keys whose keydown we swallowed; swallow their keyup too. */
 const swallowedKeyUps = new Set<string>();
 
+/** Settings sync across browsers, but the clipboard grant is per browser. */
+function applyClipboard(): void {
+  setClipboardAllowed(clipboardGranted);
+  registers.clipboardSync = config.settings.clipboardSync && clipboardGranted;
+}
+
 function applySettings(s: Settings): void {
   config.settings = s;
   config.mappings = parseMappings(s.mappings).mappings;
   config.version++;
-  registers.clipboardSync = s.clipboardSync;
+  applyClipboard();
   const wasActive = active;
 
   active = s.enabled && !isExcluded(location, s.excludedSites);
@@ -209,6 +218,14 @@ function init(): void {
   document.addEventListener('cut', trusted(onCopyOrCut), true);
 
   onSettingsChanged(applySettings);
+  onClipboardGrantedChanged((granted) => {
+    clipboardGranted = granted;
+    applyClipboard();
+  });
+  void loadClipboardGranted().then((granted) => {
+    clipboardGranted = granted;
+    applyClipboard();
+  });
   void loadSettings().then(applySettings);
 }
 

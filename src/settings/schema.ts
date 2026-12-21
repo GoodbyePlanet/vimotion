@@ -7,7 +7,7 @@ export interface Settings {
   autoCloseBrackets: boolean;
   /** Spaces per indent level for >, < and <Tab> in mappings. */
   tabWidth: number;
-  /** Mirror the unnamed register to the OS clipboard. */
+  /** Mirror the unnamed register to the OS clipboard. Needs the optional clipboard permissions. */
   clipboardSync: boolean;
   yankHighlight: boolean;
   /** Lines moved by Ctrl-d / Ctrl-u. 0 = half the visible rows. */
@@ -35,7 +35,7 @@ export const DEFAULTS: Settings = {
   startMode: 'insert',
   autoCloseBrackets: false,
   tabWidth: 2,
-  clipboardSync: true,
+  clipboardSync: false,
   yankHighlight: true,
   scrollJumpLines: 0,
   timeoutlen: 300,
