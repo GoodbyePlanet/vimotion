@@ -67,7 +67,7 @@ Not supported: Google Docs, which draws its own text and is excluded from rich t
 
 ## Settings
 
-Enabled (toggle with **Alt+Shift+V**), start mode, mode badge, bracket auto-close, tab width, clipboard sync, yank highlight, Ctrl-d/u jump size, mapping timeout, key mappings, excluded sites, and rich text editors (on or off, plus sites where they are left alone). Exclusion patterns look like `docs.google.com`, `*.example.com` or `github.com/*/edit/*`. Settings are stored in `storage.sync`, so they follow you across Chrome (or Firefox) profiles you're signed into. The toolbar popup can turn Vimotion off for the current site, or only its rich text support.
+Enabled (toggle with **Alt+Shift+V**), start mode, mode badge, bracket auto-close, tab width, clipboard sync (off by default; turning it on asks for clipboard access), yank highlight, Ctrl-d/u jump size, mapping timeout, key mappings, excluded sites, and rich text editors (on or off, plus sites where they are left alone). Exclusion patterns look like `docs.google.com`, `*.example.com` or `github.com/*/edit/*`. Settings are stored in `storage.sync`, so they follow you across Chrome (or Firefox) profiles you're signed into. The toolbar popup can turn Vimotion off for the current site, or only its rich text support.
 
 ## Development
 

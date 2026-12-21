@@ -77,6 +77,18 @@ const page = await context.newPage();
 await page.goto(url);
 await page.waitForTimeout(500); // let the content script load settings
 
+// Clipboard sync is off until the user grants the optional clipboard permissions.
+// A headless run cannot click that prompt, so record the grant directly; the page
+// itself has clipboard access from the context's permissions above.
+{
+  const [worker] = context.serviceWorkers().length ? context.serviceWorkers() : [await context.waitForEvent('serviceworker')];
+
+  await worker.evaluate(() =>
+    Promise.all([chrome.storage.sync.set({ clipboardSync: true }), chrome.storage.local.set({ clipboardGranted: true })]),
+  );
+  await page.waitForTimeout(200);
+}
+
 const sel = (id) => page.evaluate((id) => {
   const el = document.getElementById(id);
 

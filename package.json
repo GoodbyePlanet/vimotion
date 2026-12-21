@@ -15,7 +15,8 @@
     "dev:firefox": "web-ext run -s dist/firefox",
     "lint:firefox": "web-ext lint -s dist/firefox",
     "package:firefox": "web-ext sign -s dist/firefox --channel=unlisted -a artifacts",
-    "package:chrome": "mkdir -p artifacts && cd dist/chrome && zip -qr ../../artifacts/vimotion-chrome.zip ."
+    "build:store": "node build.mjs --store",
+    "package:chrome": "node build.mjs --store && mkdir -p artifacts && rm -f artifacts/vimotion-chrome.zip && cd dist/chrome && zip -qr ../../artifacts/vimotion-chrome.zip ."
   },
   "devDependencies": {
     "@lexical/history": "^0.54.0",

@@ -1,4 +1,9 @@
 import { parseMappings } from '../engine/mappings';
+import {
+  hasClipboardPermission,
+  removeClipboardPermission,
+  requestClipboardPermission,
+} from '../settings/clipboardPermission';
 import { DEFAULTS, normalize, type Settings } from '../settings/schema';
 import { loadSettings, resetSettings, saveSettings } from '../settings/storage';
 
@@ -9,6 +14,7 @@ const controls = [...document.querySelectorAll<Control>('[data-key]')];
 const status = document.getElementById('status')!;
 const report = document.getElementById('mapping-report')!;
 const mappingsBox = document.getElementById('mappings') as HTMLTextAreaElement;
+const clipboardBox = document.querySelector<HTMLInputElement>('[data-key="clipboardSync"]')!;
 
 let saveTimer = 0;
 let statusTimer = 0;
@@ -29,7 +35,7 @@ function isNumberInput(el: Control): el is HTMLInputElement {
   return el instanceof HTMLInputElement && el.type === 'number';
 }
 
-function fill(s: Settings): void {
+function fill(s: Settings, clipboardGranted: boolean): void {
   for (const el of controls) {
     const value = s[el.dataset.key as Key];
 
@@ -40,7 +46,28 @@ function fill(s: Settings): void {
     }
   }
 
+  // The setting syncs across browsers; the permission is granted per browser.
+  clipboardBox.checked = s.clipboardSync && clipboardGranted;
   validateMappings();
+}
+
+async function onClipboardToggle(): Promise<void> {
+  if (clipboardBox.checked) {
+    // Called before any await, so the click still counts as a user gesture.
+    const granted = await requestClipboardPermission();
+
+    if (!granted) {
+      clipboardBox.checked = false;
+      showStatus('Clipboard access not granted');
+
+      return;
+    }
+  } else {
+    await removeClipboardPermission();
+  }
+
+  await saveSettings({ clipboardSync: clipboardBox.checked });
+  showStatus('Saved');
 }
 
 function read(el: Control): unknown {
@@ -86,8 +113,11 @@ async function save(): Promise<void> {
   }
 
   const s = normalize(raw);
+  // Saved by onClipboardToggle; an unchecked box may only mean this browser has no grant yet.
+  const patch: Partial<Settings> = { ...s };
 
-  await saveSettings(s);
+  delete patch.clipboardSync;
+  await saveSettings(patch);
 
   // Show clamped numbers, except in the field being typed in.
   for (const el of controls) {
@@ -100,6 +130,12 @@ async function save(): Promise<void> {
 }
 
 for (const el of controls) {
+  if (el === clipboardBox) {
+    el.addEventListener('change', () => void onClipboardToggle());
+
+    continue;
+  }
+
   el.addEventListener(isCheckbox(el) ? 'change' : 'input', () => {
     if (el === mappingsBox) {
       validateMappings();
@@ -136,9 +172,9 @@ document.getElementById('reset')!.addEventListener('click', async () => {
     return;
   }
 
-  await resetSettings();
-  fill(DEFAULTS);
+  await Promise.all([resetSettings(), removeClipboardPermission()]);
+  fill(DEFAULTS, false);
   showStatus('Reset');
 });
 
-void loadSettings().then(fill);
+void Promise.all([loadSettings(), hasClipboardPermission()]).then(([s, granted]) => fill(s, granted));

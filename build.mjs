@@ -3,6 +3,8 @@ import * as esbuild from 'esbuild';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 
 const watch = process.argv.includes('--watch');
+// The Web Store rejects a manifest with "key"; dev builds keep it for a stable extension ID.
+const store = process.argv.includes('--store');
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 
 const entryPoints = {
@@ -43,6 +45,10 @@ async function writeStatic(browser) {
   const base = JSON.parse(await readFile('manifest.base.json', 'utf8'));
   const overlay = JSON.parse(await readFile(`manifest.${browser}.json`, 'utf8'));
   const manifest = { ...merge(base, overlay), version: pkg.version };
+
+  if (store) {
+    delete manifest.key;
+  }
 
   await writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 }
