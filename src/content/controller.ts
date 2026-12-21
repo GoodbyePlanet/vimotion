@@ -174,6 +174,8 @@ export class Controller {
     } else if (isVisualMode(vim.mode)) {
       vim.setMode('normal');
     }
+
+    this.synced = { text: vim.text, cursor: vim.cursor, mode: vim.mode };
   }
 
   /** Cmd/Ctrl+V outside Insert mode. Returns true if it was handled. */
