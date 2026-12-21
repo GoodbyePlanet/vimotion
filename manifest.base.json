@@ -20,7 +20,7 @@
     "page": "options.html",
     "open_in_tab": true
   },
-  "permissions": ["storage", "activeTab", "clipboardRead", "clipboardWrite"],
+  "permissions": ["storage", "clipboardRead", "clipboardWrite"],
   "commands": {
     "toggle-vimotion": {
       "suggested_key": { "default": "Alt+Shift+V" },
