@@ -172,3 +172,24 @@ describe('escape passthrough', () => {
     expect(setup('|abc').feed('Q')).toBe(true);
   });
 });
+
+describe('leaving a / search without <CR>', () => {
+  test('a paste goes into the search pattern', () => {
+    const vim = type(setup('|one two three'), '/tw');
+
+    vim.pasteText('o t');
+
+    expect(vim.mode).toBe('cmdline');
+    expect(vim.text).toBe('one two three');
+    expect(vim.pendingDisplay()).toBe('/two t');
+  });
+
+  test('a mouse selection cancels the search', () => {
+    const vim = type(setup('|one two three'), '/tw');
+
+    vim.setVisual(0, 2);
+
+    expect(vim.mode).toBe('visual');
+    expect(vim.pendingDisplay()).toBe('');
+  });
+});

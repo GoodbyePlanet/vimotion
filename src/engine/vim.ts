@@ -211,6 +211,7 @@ export class Vim {
     }
 
     this.p = emptyPending();
+    this.cmdline = null;
     this.mode = 'visual';
     this.anchor = anchor;
     this.cursor = cursor;
@@ -333,6 +334,13 @@ export class Vim {
 
     if (this.mode === 'insert') {
       this.insertText(text);
+
+      return;
+    }
+
+    // During a / or ? search the paste goes into the pattern, as in Vim.
+    if (this.cmdline) {
+      this.cmdline.text += text.replace(/\n/g, ' ');
 
       return;
     }
@@ -876,7 +884,11 @@ export class Vim {
           this.text = replaceRange(text, range.start, range.end, '');
         }
 
-        this.beginInsert(at, { before, repeatKeys: this.p.repeatKeys });
+        this.beginInsert(at, {
+          before,
+          repeatKeys: this.p.repeatKeys,
+          repeatCount: this.hasCount() ? this.count() : null,
+        });
         this.p = emptyPending();
 
         return true;

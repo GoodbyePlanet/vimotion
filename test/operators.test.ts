@@ -76,3 +76,17 @@ describe('yank and put', () => {
     expect(run('|abc', 'yyp', { multiline: false }).out).toBe('aab|cbc');
   });
 });
+
+describe('dot repeat keeps the count of a counted change', () => {
+  const repeats: [string, string, string][] = [
+    ['|a b c d e f', '2cwX<Esc>w.', 'X X e f'],
+    ['|a b c d e f', 'c2wX<Esc>w.', 'X X e f'],
+    ['|1\n2\n3\n4\n5\n6', '2ccX<Esc>j.', 'X\nX\n5\n6'],
+    ['|1\n2\n3\n4\n5\n6', '3SX<Esc>j.', 'X\nX'],
+    ['|abcdef', '2sX<Esc>l.', 'XXef'],
+  ];
+
+  test.each(repeats)('%j + %s', (initial, keys, expected) => {
+    expect(run(initial, keys).vim.text).toBe(expected);
+  });
+});

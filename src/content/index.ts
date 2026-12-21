@@ -103,9 +103,9 @@ function detach(): void {
   current = null;
 }
 
-/** With clipboard sync on, read the clipboard again for p while a field is attached. */
+/** Read the clipboard again for p and "+p while a field is attached. */
 function syncClipboard(): void {
-  if (current && config.settings.clipboardSync) {
+  if (current) {
     void refreshClipboard();
   }
 }
