@@ -4,7 +4,7 @@ import { registerHistory, createEmptyHistoryState } from '@lexical/history';
 import { HeadingNode, QuoteNode, registerRichText } from '@lexical/rich-text';
 import { mergeRegister } from '@lexical/utils';
 import { $createParagraphNode, $createTextNode, $getRoot, createEditor, type ParagraphNode } from 'lexical';
-import { baseKeymap } from 'prosemirror-commands';
+import { baseKeymap, splitBlock } from 'prosemirror-commands';
 import { history } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { DOMParser as PMParser } from 'prosemirror-model';
@@ -50,6 +50,9 @@ function lexicalSet(lines: string[]): void {
 const pmHost = document.getElementById('prosemirror') as HTMLElement;
 let pm: EditorView;
 
+/** Make ProseMirror behave like a chat box: Enter sends, Shift+Enter starts a new line. */
+const chat = { on: false, sent: 0, dropPastes: false };
+
 function pmSet(lines: string[]): void {
   const src = document.createElement('div');
 
@@ -68,7 +71,33 @@ function pmSet(lines: string[]): void {
   if (pm) {
     pm.updateState(state);
   } else {
-    pm = new EditorView(pmHost, { state });
+    pm = new EditorView(pmHost, {
+      state,
+      handleKeyDown: (view, e) => {
+        if (!chat.on || e.key !== 'Enter') {
+          return false;
+        }
+
+        if (e.shiftKey) {
+          return splitBlock(view.state, view.dispatch);
+        }
+
+        chat.sent++;
+
+        return true;
+      },
+      handlePaste: () => chat.dropPastes,
+      handleDOMEvents: {
+        // Many ProseMirror versions (1.39 for one) turn this into an Enter key; the installed one may not.
+        beforeinput: (_view, e) => {
+          if (chat.on && e.inputType === 'insertParagraph') {
+            chat.sent++;
+          }
+
+          return false;
+        },
+      },
+    });
   }
 }
 
@@ -76,10 +105,12 @@ pmSet(['']);
 
 declare global {
   interface Window {
+    __chat: typeof chat;
     __editors: Record<string, { set(lines: string[]): void; text(): string; root(): HTMLElement }>;
   }
 }
 
+window.__chat = chat;
 window.__editors = {
   lexical: {
     set: lexicalSet,

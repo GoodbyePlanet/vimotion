@@ -468,6 +468,8 @@ const editorPage = await context.newPage();
 await editorPage.goto(`${url}editors.html`);
 await editorPage.waitForTimeout(500);
 
+const editors = {};
+
 for (const name of ['lexical', 'prosemirror']) {
   const ed = {
     /** Replace the content, focus the editor and put the caret at the end of the first line. */
@@ -508,6 +510,8 @@ for (const name of ['lexical', 'prosemirror']) {
     text: () => editorPage.evaluate((name) => window.__editors[name].text(), name),
     selected: () => editorPage.evaluate(() => getSelection().toString()),
   };
+
+  editors[name] = ed;
 
   await check(`${name}: jj, then typing goes to the right place`, async () => {
     await ed.reset(['hello'], 'insert');
@@ -568,6 +572,96 @@ for (const name of ['lexical', 'prosemirror']) {
     await ed.keys(['/', 'b', 'b', 'Enter', 'n', 'x']);
     eq(await ed.text(), 'next\naa bb aa b');
   });
+
+  await check(`${name}: j, k, gg, G and Ctrl-d scroll the container around the editor`, async () => {
+    await ed.reset(Array.from({ length: 40 }, (_, i) => (i % 5 === 4 ? '' : `line ${i}`)));
+    // Leave the page itself no reason to scroll: only the container may move.
+    const wrapper = await editorPage.evaluateHandle((name) => {
+      const box = window.__editors[name].root().parentElement;
+
+      box.style.cssText = 'max-height: 120px; overflow-y: auto; scroll-behavior: smooth';
+
+      return box;
+    }, name);
+    const cursorVisible = async (what) => {
+      await editorPage.waitForTimeout(50);
+      const r = await wrapper.evaluate((box) => {
+        const s = getSelection();
+        const range = s.getRangeAt(0);
+        let rect = range.getBoundingClientRect();
+
+        if (!rect.height) {
+          rect = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).getBoundingClientRect();
+        }
+
+        const b = box.getBoundingClientRect();
+
+        return { top: rect.top, bottom: rect.bottom, boxTop: b.top, boxBottom: b.bottom, scroll: box.scrollTop };
+      });
+
+      if (r.top < r.boxTop - 1 || r.bottom > r.boxBottom + 1) {
+        throw new Error(`${what}: cursor at ${r.top}-${r.bottom}, container at ${r.boxTop}-${r.boxBottom}`);
+      }
+
+      return r.scroll;
+    };
+
+    await ed.keys(['g', 'g']);
+    eq(await cursorVisible('gg'), 0, 'scroll at the top');
+
+    for (let i = 0; i < 25; i++) {
+      await ed.keys(['j']);
+      await cursorVisible(`j ${i + 1}`);
+    }
+
+    for (let i = 0; i < 20; i++) {
+      await ed.keys(['k']);
+      await cursorVisible(`k ${i + 1}`);
+    }
+
+    await ed.keys(['G']);
+    await cursorVisible('G');
+    await ed.keys(['g', 'g', 'Control+d']);
+    await cursorVisible('Ctrl-d');
+    const line = await editorPage.evaluate(() => getSelection().anchorNode.textContent);
+
+    // Half of a 120px box is a few lines, not half of the 40-line text.
+    if (!/^line [1-6]$/.test(line)) {
+      throw new Error(`Ctrl-d went to ${JSON.stringify(line)}`);
+    }
+
+    await wrapper.evaluate((box) => box.removeAttribute('style'));
+  });
+}
+
+for (const dropPastes of [false, true]) {
+  await check(`ProseMirror chat box${dropPastes ? ' that drops pastes' : ''}: o, O, yyp make lines without sending`, async () => {
+    const ed = editors.prosemirror;
+
+    await ed.reset(['one', 'two']);
+    await editorPage.evaluate((dropPastes) => Object.assign(window.__chat, { on: true, sent: 0, dropPastes }), dropPastes);
+
+    try {
+      await ed.keys(['g', 'g', 'o']);
+      await ed.type('below');
+      await ed.keys(['Escape', 'O']);
+      await ed.type('above');
+      await ed.keys(['Escape']);
+      eq(await ed.text(), 'one\nabove\nbelow\ntwo');
+      await ed.keys(['G', 'o']);
+      await ed.type('last');
+      await ed.keys(['Escape', 'y', 'y', 'p', 'g', 'g', 'O']);
+      await ed.type('first');
+      await ed.keys(['Escape']);
+      eq(await ed.text(), 'first\none\nabove\nbelow\ntwo\nlast\nlast');
+      eq(await editorPage.evaluate(() => window.__chat.sent), 0, 'messages sent');
+      // The user's own Enter must still send.
+      await ed.keys(['i', 'Enter']);
+      eq(await editorPage.evaluate(() => window.__chat.sent), 1, 'messages sent by Enter');
+    } finally {
+      await editorPage.evaluate(() => Object.assign(window.__chat, { on: false, dropPastes: false }));
+    }
+  });
 }
 
 await check('Lexical: keys do not leak into the editor as typed text in normal mode', async () => {
@@ -576,6 +670,70 @@ await check('Lexical: keys do not leak into the editor as typed text in normal m
   await editorPage.keyboard.press('h');
   await editorPage.keyboard.press('l');
   eq(await editorPage.evaluate(() => window.__editors.lexical.text()), text);
+});
+
+/** The badge's box. Its shadow root is closed, so go through the DevTools protocol. */
+const badgeBox = async () => {
+  const cdp = await context.newCDPSession(editorPage);
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+  const find = (node, test) => {
+    if (test(node)) {
+      return node;
+    }
+
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) {
+      const hit = find(child, test);
+
+      if (hit) {
+        return hit;
+      }
+    }
+
+    return null;
+  };
+  const badge = find(find(root, (n) => n.localName === 'vimotion-ui'), (n) => n.attributes?.includes('class') && n.localName === 'div');
+  const { model } = await cdp.send('DOM.getBoxModel', { nodeId: badge.nodeId });
+
+  await cdp.detach();
+
+  return { top: model.border[1], bottom: model.border[5] };
+};
+
+await check('the badge stays inside a composer that scrolls its editor', async () => {
+  const composer = () => editorPage.evaluate(() => {
+    const el = document.getElementById('lexical-scroll');
+    const r = el.getBoundingClientRect();
+
+    return { top: r.top, bottom: r.bottom, scrolled: el.scrollTop };
+  });
+  const inside = async (what) => {
+    await editorPage.waitForTimeout(100);
+    const [box, badge] = [await composer(), await badgeBox()];
+
+    if (box.scrolled <= 0) {
+      throw new Error(`${what}: the composer did not scroll`);
+    }
+
+    if (badge.top < box.top || badge.bottom > box.bottom) {
+      throw new Error(`${what}: badge at ${badge.top}-${badge.bottom}, composer at ${box.top}-${box.bottom}`);
+    }
+  };
+
+  await editorPage.evaluate(() => {
+    document.getElementById('lexical-scroll').style.cssText = 'max-height: 120px; overflow-y: auto';
+  });
+  await editorPage.focus('#away');
+  await editorPage.focus('#lexical');
+  await editorPage.keyboard.press('i');
+
+  for (let i = 0; i < 12; i++) {
+    await editorPage.keyboard.press('Enter');
+    await editorPage.keyboard.type(`line ${i}`);
+  }
+
+  await inside('while typing');
+  await editorPage.keyboard.press('Escape');
+  await inside('in Normal mode');
 });
 
 await context.close();
