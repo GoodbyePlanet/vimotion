@@ -1,4 +1,5 @@
 import type { Mode } from '../engine/vim';
+import { visibleRect } from './viewport';
 
 /** The badge's mode label. The command line shows only the typed command. */
 const LABELS: Record<Mode, string> = {
@@ -51,6 +52,8 @@ export class Overlay {
   private target: HTMLElement | null = null;
   private messageTimer = 0;
   private frame = 0;
+  /** Typing and pasting can resize the field without a scroll or a key we handle. */
+  private resizes = new ResizeObserver(() => this.schedulePosition());
 
   constructor(private doc: Document = document) {
     this.host = doc.createElement('vimotion-ui');
@@ -76,6 +79,8 @@ export class Overlay {
 
   attach(el: HTMLElement): void {
     this.target = el;
+    this.resizes.disconnect();
+    this.resizes.observe(el);
     // A modal <dialog> sits in the top layer; put the badge inside it to stay visible.
     const parent = el.closest('dialog[open]') ?? this.doc.documentElement;
 
@@ -86,6 +91,7 @@ export class Overlay {
 
   detach(): void {
     this.target = null;
+    this.resizes.disconnect();
     this.badge.classList.remove('show');
   }
 
@@ -136,7 +142,7 @@ export class Overlay {
       return;
     }
 
-    const r = el.getBoundingClientRect();
+    const r = visibleRect(el);
     const vh = this.doc.defaultView?.innerHeight ?? 0;
     const vw = this.doc.defaultView?.innerWidth ?? 0;
     const width = this.badge.offsetWidth || 60;

@@ -6,6 +6,7 @@ import { isVisualMode, type Mode, Vim } from '../engine/vim';
 import type { Settings } from '../settings/schema';
 import type { FieldAdapter, SelectionDirection } from './adapter';
 import type { Overlay } from './overlay';
+import { visibleRect } from './viewport';
 
 const FLASH_MS = 180;
 
@@ -210,7 +211,10 @@ export class Controller {
       return jump;
     }
 
-    const rows = Math.floor(this.el.clientHeight / this.field.lineHeight());
+    // Half of what is on screen: the element may be taller than its scroll container.
+    const { top, bottom } = visibleRect(this.el);
+    const height = Math.min(this.el.clientHeight, bottom - top);
+    const rows = Math.floor(height / this.field.lineHeight());
 
     return Math.max(1, Math.floor(rows / 2));
   }

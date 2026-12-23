@@ -1,6 +1,7 @@
 import { diffText } from '../engine/text';
 import type { CursorStyle, FieldAdapter, FieldSelection, SelectionDirection } from './adapter';
 import { lineHeightOf, setData } from './field';
+import { revealLine } from './viewport';
 
 // The text model of a contenteditable element.
 //
@@ -495,7 +496,7 @@ export class ContentEditableAdapter implements FieldAdapter {
       if (!d.inserted) {
         this.command('deleteContentBackward');
       } else if (nl === 0) {
-        this.command('insertParagraph');
+        this.newLine();
       } else {
         this.command('insertText', nl < 0 ? d.inserted : d.inserted.slice(0, nl));
       }
@@ -503,6 +504,47 @@ export class ContentEditableAdapter implements FieldAdapter {
       if (this.text() === before) {
         return;
       }
+    }
+  }
+
+  /** Split the line at the selection. */
+  private newLine(): void {
+    if (!this.el.classList.contains('ProseMirror')) {
+      this.command('insertParagraph');
+
+      return;
+    }
+
+    // ProseMirror takes a paragraph that appears in its DOM for a press of
+    // Enter and runs the page's Enter key, which sends the message in chat
+    // boxes. So never use insertParagraph here: paste the line break instead.
+    const before = this.text();
+
+    // It applies pastes and keys at its own selection, which it updates from
+    // the DOM on selectionchange. The browser fires that too late for us.
+    this.el.ownerDocument.dispatchEvent(new Event('selectionchange'));
+
+    // Firefox may hide the data of a content script's paste from the page.
+    if (!('wrappedJSObject' in window)) {
+      const data = new DataTransfer();
+
+      data.setData('text/plain', '\n');
+      this.el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true }));
+    }
+
+    if (this.text() === before) {
+      // The page has its own idea of pasting. Shift+Enter is a new line in chat boxes.
+      this.el.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
     }
   }
 
@@ -561,9 +603,16 @@ export class ContentEditableAdapter implements FieldAdapter {
     let rect = range.getBoundingClientRect();
 
     if (rect.height === 0) {
+      // An empty line: measure its <br>, or else the block around it.
+      const at = p.node.childNodes[p.offset];
+
+      if (at instanceof Element) {
+        rect = at.getBoundingClientRect();
+      }
+
       const holder = p.node.nodeType === Node.ELEMENT_NODE ? (p.node as Element) : p.node.parentElement;
 
-      if (holder) {
+      if (rect.height === 0 && holder) {
         rect = holder.getBoundingClientRect();
       }
     }
@@ -572,32 +621,7 @@ export class ContentEditableAdapter implements FieldAdapter {
       return;
     }
 
-    const lh = this.lineHeight();
-    const el = this.el;
-
-    if (el.scrollHeight > el.clientHeight) {
-      const box = el.getBoundingClientRect();
-
-      if (rect.top < box.top) {
-        el.scrollTop -= box.top - rect.top + lh / 2;
-      } else if (rect.bottom > box.bottom) {
-        el.scrollTop += rect.bottom - box.bottom + lh / 2;
-      }
-
-      return;
-    }
-
-    const win = el.ownerDocument.defaultView;
-
-    if (!win) {
-      return;
-    }
-
-    if (rect.top < 0) {
-      win.scrollBy(0, rect.top - lh);
-    } else if (rect.bottom > win.innerHeight) {
-      win.scrollBy(0, rect.bottom - win.innerHeight + lh);
-    }
+    revealLine(this.el, rect, this.lineHeight());
   }
 
   contains(target: EventTarget | null): boolean {
